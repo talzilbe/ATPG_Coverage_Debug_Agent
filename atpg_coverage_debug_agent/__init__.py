@@ -13,6 +13,24 @@ can decide how much to trust each conclusion.
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+import json as _json
+import os as _os
 
-__all__ = ["__version__"]
+#: repo-root release.json; the maintainer bumps it when publishing an update.
+RELEASE_FILE = _os.path.join(
+    _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
+    "release.json")
+
+
+def _read_version() -> str:
+    try:
+        with open(RELEASE_FILE, encoding="utf-8") as fh:
+            return str(_json.load(fh)["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "0.0.0"
+
+
+#: Read once at import, so it is the version of the code that is RUNNING.
+__version__ = _read_version()
+
+__all__ = ["__version__", "RELEASE_FILE"]

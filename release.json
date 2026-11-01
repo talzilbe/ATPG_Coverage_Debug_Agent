@@ -1,0 +1,15 @@
+{
+  "version": "0.2.0",
+  "releases": [
+    {
+      "version": "0.2.0",
+      "date": "2026-11-01",
+      "notes": [
+        "The app now tells you when a newer version is available and can update and restart itself, keeping your open reports, chat and Tessent Visualizer session.",
+        "Help > Check for Updates… checks on demand.",
+        "Free Cth.ai models, Reopen in Cth.ai, and chat that keeps its context across sessions.",
+        "Tessent Visualizer heavy mode (Netbatch) with job status and cancel."
+      ]
+    }
+  ]
+}

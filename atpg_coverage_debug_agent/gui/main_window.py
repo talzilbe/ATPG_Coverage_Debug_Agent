@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__, updater
 from ..app import AnalysisInputs, PartitionInputs, _design_name
 from ..agent import cth_models
 from ..analysis import investigate, regression, report_edit
@@ -1494,6 +1495,30 @@ the advanced tabs, the Getting Started checklist and whether the guided tour
 runs again after the next analysis. They are stored in
 <code>~/.atpg_debug_agent/settings.json</code>.</p>
 
+<a name="updates"></a><h3>Updates &mdash; getting the newest version</h3>
+<p>The app checks GitHub for a newer version when it starts and every 30
+minutes while it is open; the version you are running is in the window title.
+When there is one, a notice appears in the corner and a <b>&#11014; Update</b>
+button sits in the status bar until you act on it. Click either to see
+<i>what's new</i> and choose:</p>
+<ul>
+<li><b>Update and restart</b> &mdash; downloads the new version (and any new
+Python packages it needs), checks that it starts, then opens it on your work.
+Your reports and partitions, edits and waivers, the agent's diagnosis and
+chat, the open tab and the connection to a running Tessent Visualizer session
+are carried over; this window closes once the new one has loaded them. If
+anything fails, this window keeps running and nothing is lost.</li>
+<li><b>Restart now</b> &mdash; shown when the newer version is already on disk
+(for example someone updated a shared copy while your window was open).</li>
+<li><b>Later</b> keeps the status-bar button; <b>Skip this version</b> hides
+it until the next version is published.</li>
+</ul>
+<p>The app never overwrites your own changes: if the copy you run has local
+edits, local commits, is on another branch, or belongs to another user, it
+tells you why and gives you the exact command to run (or to send to the
+owner). <b>Help &rarr; Check for Updates&hellip;</b> checks on demand.
+Set <code>ATPG_UPDATE_CHECK=0</code> to turn the automatic check off.</p>
+
 <a name="help_buttons"></a><h3>Help for the screen you are on</h3>
 <p>The <b>?</b> at the right end of the tab bar opens this guide at the
 section for the current tab; the <b>?</b> buttons beside the input files and
@@ -1656,6 +1681,100 @@ class _DiscoveryRelay(QObject):
     done = Signal(str, object)
 
 
+class _UpdateRelay(QObject):
+    """Carries a background update check / update back to the GUI thread."""
+
+    checked = Signal(object, bool)
+    applied = Signal(object)
+
+
+_HANDOFF_TEXT = {
+    "cthai": {"title": "Reopen in Cth.ai",
+              "opening": "Opening the app inside Cth.ai…",
+              "start_failed": "Could not start the Cth.ai setup",
+              "ended": "The Cth.ai setup ended",
+              "cancelled": "Reopen in Cth.ai cancelled."},
+    "update": {"title": "Restart with the new version",
+               "opening": "Opening the new version…",
+               "start_failed": "Could not start the new version",
+               "ended": "The new version exited",
+               "cancelled": "Restart cancelled; this window keeps running "
+                            "the version it started with."},
+}
+
+
+def _release_notes_html(releases: List[dict]) -> str:
+    parts = []
+    for rel in releases:
+        date = f" ({html_mod.escape(str(rel['date']))})" if rel.get("date") else ""
+        items = "".join(f"<li>{html_mod.escape(str(n))}</li>"
+                        for n in rel.get("notes") or [])
+        parts.append(f"<p><b>What's new in {html_mod.escape(str(rel['version']))}"
+                     f"</b>{date}</p><ul>{items}</ul>")
+    return "".join(parts)
+
+
+def current_release_notes() -> List[dict]:
+    """The notes of the version this window is running."""
+    rel = updater.read_release(updater.RELEASE_FILE)
+    if not rel:
+        return []
+    return [r for r in rel["releases"]
+            if updater.parse_version(r["version"])
+            == updater.parse_version(__version__)]
+
+
+def update_headline(check) -> str:
+    if check.kind == updater.RESTART:
+        return (f"Version {check.target} is installed. Restart to use it "
+                f"(this window runs {check.running}).")
+    return f"Version {check.target} is available (you have {check.running})."
+
+
+def update_dialog_model(check, current_notes: Optional[List[dict]] = None
+                        ) -> dict:
+    """Title, text, informative HTML and ``[(action, label)]`` buttons."""
+    esc = html_mod.escape
+    keep = ("<p>Your reports, edits, agent chat and the connection to a "
+            "running Tessent Visualizer session are carried over.</p>")
+    if check is None or check.kind in (updater.UP_TO_DATE, updater.UNKNOWN):
+        if check is not None and check.kind == updater.UNKNOWN:
+            text = "Could not check for updates."
+            info = f"<p>{esc(check.reason)}</p>"
+        else:
+            text = f"You have the latest version ({__version__})."
+            info = ""
+        return {"title": "Updates", "text": text,
+                "info": info + _release_notes_html(current_notes or []),
+                "buttons": [("close", "OK")]}
+    notes = _release_notes_html(check.notes)
+    if check.kind == updater.UPDATE:
+        return {"title": "Update available", "text": update_headline(check),
+                "info": notes + "<p><b>Update and restart</b> downloads it "
+                "and reopens the app on the new version.</p>" + keep,
+                "buttons": [("update", "Update and restart"),
+                            ("later", "Later"),
+                            ("skip", "Skip this version")]}
+    if check.kind == updater.RESTART:
+        return {"title": "Restart to update", "text": update_headline(check),
+                "info": notes + keep,
+                "buttons": [("restart", "Restart now"), ("later", "Later"),
+                            ("skip", "Skip this version")]}
+    buttons = []
+    if check.can_restart:
+        buttons.append(("restart", f"Restart now (loads {check.disk})"))
+    if check.kind == updater.ASK:
+        buttons.append(("copy", f"Copy the command for "
+                                f"{check.owner or 'the owner'}"))
+    else:
+        buttons.append(("copy", "Copy the update command"))
+    buttons += [("close", "Close"), ("skip", "Skip this version")]
+    return {"title": "Update available", "text": update_headline(check),
+            "info": f"<p>{esc(check.reason)}</p><p>To update: "
+            f"<code>{esc(check.command)}</code></p>" + notes,
+            "buttons": buttons}
+
+
 class _FilePicker(QWidget):
     checked = Signal()
 
@@ -1805,7 +1924,7 @@ class _FilePicker(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("ATPG Coverage-Loss Debug Agent  v2")
+        self.setWindowTitle(f"ATPG Coverage-Loss Debug Agent  v{__version__}")
         self.resize(1400, 900)
 
         self._report: Optional[AnalysisReport] = None
@@ -1848,6 +1967,7 @@ class MainWindow(QMainWindow):
         self._restore_paths()
         self._refresh_recent_menus()
         self.toast = Toast(self)
+        self._init_updates()
         self.command_palette = CommandPalette(self, self.palette_entries)
         self.setAcceptDrops(True)
         self._init_getting_started()
@@ -2522,6 +2642,10 @@ class MainWindow(QMainWindow):
                             menu=help_menu)
         demo.setEnabled(_demo_inputs() is not None)
         self._action("Show the Guided Tour", self.start_tour, menu=help_menu)
+        help_menu.addSeparator()
+        self.check_updates_action = self._action(
+            "Check for Updates…", lambda *_: self.check_for_updates(True),
+            menu=help_menu)
 
     def _build_view_menu(self) -> None:
         """Tabs, theme, text size and window-sizing actions.
@@ -3889,6 +4013,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._chip_timer.stop()
+        self._update_timer.stop()
         self.save_layout()
         self._save_settings()
         self._shutdown_report_server()
@@ -4315,6 +4440,10 @@ class MainWindow(QMainWindow):
         self.vis_chip = _chip("", lambda: self._switch_to_tab("Tessent Visualizer"))
         self.theme_btn = _chip("Switch between the Light and Dark theme "
                                "(Ctrl+K, Ctrl+T)", self.toggle_theme)
+        self.update_chip = _chip("A newer version of the app is available "
+                                 "\u2014 click for details",
+                                 self.show_update_dialog)
+        self.update_chip.hide()
         self._chip_timer = QTimer(self)
         self._chip_timer.setInterval(3000)
         self._chip_timer.timeout.connect(self._update_status_chips)
@@ -4623,6 +4752,177 @@ class MainWindow(QMainWindow):
         return result
 
     # ------------------------------------------------------------------
+    # Updates
+    # ------------------------------------------------------------------
+    def _init_updates(self) -> None:
+        self._update_check: Optional[updater.UpdateCheck] = None
+        self._update_checking = False
+        self._update_progress: Optional[QProgressDialog] = None
+        #: Tests run checks and updates on the GUI thread.
+        self._update_sync = False
+        self._update_relay = _UpdateRelay(self)
+        self._update_relay.checked.connect(self._on_update_checked)
+        self._update_relay.applied.connect(self._on_update_applied)
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(updater.CHECK_INTERVAL_MS)
+        self._update_timer.timeout.connect(self.check_for_updates)
+        if updater.enabled():
+            self._update_timer.start()
+            QTimer.singleShot(updater.FIRST_CHECK_DELAY_MS,
+                              self.check_for_updates)
+
+    @staticmethod
+    def _run_update_check() -> "updater.UpdateCheck":
+        try:
+            return updater.check()
+        except Exception as exc:  # noqa: BLE001 - a check must never break the GUI
+            logger.exception("Update check failed")
+            return updater.UpdateCheck(updater.UNKNOWN, __version__,
+                                       reason=f"{type(exc).__name__}: {exc}")
+
+    def check_for_updates(self, manual: bool = False) -> None:
+        if self._update_checking:
+            if manual:
+                self.statusBar().showMessage("Already checking for updates…")
+            return
+        self._update_checking = True
+        if manual:
+            self.statusBar().showMessage("Checking for updates…")
+        if self._update_sync:
+            self._on_update_checked(self._run_update_check(), manual)
+            return
+        relay = self._update_relay
+
+        def work() -> None:
+            result = self._run_update_check()
+            try:
+                relay.checked.emit(result, manual)
+            except RuntimeError:
+                pass  # the window closed while checking
+
+        # git fetch goes to GitHub; keep the window responsive.
+        threading.Thread(target=work, name="update-check", daemon=True).start()
+
+    def _on_update_checked(self, check, manual: bool) -> None:
+        self._update_checking = False
+        self._update_check = check
+        self._refresh_update_chip()
+        if manual:
+            self.statusBar().clearMessage()
+            self.show_update_dialog()
+            return
+        s = self._settings
+        if not check.actionable or check.target in (
+                s.update_skipped_version, s.update_notified_version):
+            return
+        s.update_notified_version = check.target
+        s.save()
+        self.notify(update_headline(check), "info", action="What's new…",
+                    callback=self.show_update_dialog, msec=15000)
+
+    def _refresh_update_chip(self) -> None:
+        check = self._update_check
+        show = bool(check and check.actionable
+                    and check.target != self._settings.update_skipped_version)
+        if show:
+            self.update_chip.setText(
+                f"\u2b06 Restart for v{check.target}"
+                if check.kind == updater.RESTART else
+                f"\u2b06 Update v{check.target} available")
+        self.update_chip.setVisible(show)
+
+    def show_update_dialog(self) -> None:
+        model = update_dialog_model(self._update_check,
+                                    current_release_notes())
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Information)
+        box.setWindowTitle(model["title"])
+        box.setText(model["text"])
+        box.setInformativeText(model["info"])
+        actions = {}
+        for action, label in model["buttons"]:
+            role = (QMessageBox.AcceptRole if action in ("update", "restart")
+                    else QMessageBox.RejectRole if action in ("later", "close")
+                    else QMessageBox.ActionRole)
+            actions[box.addButton(label, role)] = action
+        box.exec()
+        self.run_update_action(actions.get(box.clickedButton(), "close"))
+
+    def _work_running(self) -> bool:
+        return ((self._thread is not None and self._thread.isRunning())
+                or self.agent_panel.is_busy()
+                or getattr(self, "_reopen_state", None) is not None)
+
+    def run_update_action(self, action: str) -> None:
+        check = self._update_check
+        if action in ("update", "restart") and self._work_running():
+            QMessageBox.information(
+                self, "Update",
+                "An analysis or agent run is still going. Wait for it to "
+                "finish (or stop it), then try again.")
+            return
+        if action == "update":
+            self._start_update()
+        elif action == "restart":
+            self._start_handoff("update")
+        elif action == "skip" and check is not None:
+            self._settings.update_skipped_version = check.target
+            self._settings.save()
+            self._refresh_update_chip()
+            self.statusBar().showMessage(
+                f"Version {check.target} skipped. Help \u2192 Check for "
+                "Updates shows it again.")
+        elif action == "copy" and check is not None:
+            QApplication.clipboard().setText(check.command)
+            self.notify("Update command copied.", "ok")
+
+    @staticmethod
+    def _run_update_apply() -> "updater.UpdateResult":
+        try:
+            return updater.apply_update()
+        except Exception as exc:  # noqa: BLE001 - reported in a dialog
+            logger.exception("Update failed")
+            return updater.UpdateResult(False, f"{type(exc).__name__}: {exc}")
+
+    def _start_update(self) -> None:
+        dialog = QProgressDialog("Downloading the update…", "", 0, 0, self)
+        dialog.setCancelButton(None)
+        dialog.setWindowTitle("Update")
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.show()
+        self._update_progress = dialog
+        if self._update_sync:
+            self._on_update_applied(self._run_update_apply())
+            return
+        relay = self._update_relay
+
+        def work() -> None:
+            result = self._run_update_apply()
+            try:
+                relay.applied.emit(result)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=work, name="update-apply", daemon=True).start()
+
+    def _on_update_applied(self, result) -> None:
+        if self._update_progress is not None:
+            self._update_progress.close()
+            self._update_progress = None
+        if not result.ok:
+            self._error(result.message
+                        + (f"\n\n{result.details}" if result.details else "")
+                        + "\n\nThis window keeps running the version it "
+                        "started with.")
+            self.check_for_updates()
+            return
+        if result.details:
+            logger.warning("Update notes: %s", result.details)
+        # Old code is still in memory; open the new version right away.
+        self._start_handoff("update")
+
+    # ------------------------------------------------------------------
     # Reopen inside Cth.ai (free models without the per-call setup)
     # ------------------------------------------------------------------
     REOPEN_POLL_MS = 1000
@@ -4661,6 +4961,12 @@ class MainWindow(QMainWindow):
         self._start_reopen()
 
     def _start_reopen(self) -> None:
+        self._start_handoff("cthai")
+
+    def _start_handoff(self, reason: str) -> None:
+        """Open a new window on the saved work; this one closes once it has
+        loaded. *reason* is "cthai" (inside the Cth.ai setup) or "update"."""
+        text = _HANDOFF_TEXT[reason]
         if self._report is not None:
             self._report.investigation = (
                 self.agent_panel.export_investigation())
@@ -4668,28 +4974,34 @@ class MainWindow(QMainWindow):
         self._save_settings()
         manifest = None
         try:
-            ward = cth_models.ward_dir()
+            ward = (updater.handoff_dir() if reason == "update"
+                    else cth_models.ward_dir())
             manifest = reopen.write_snapshot(
                 ward, self._partitions, self._active_idx, self._report,
                 self._base_report,
                 self.tabs.tabText(self.tabs.currentIndex()).replace("&&", "&"),
-                visualizer=self.visualizer_panel.export_live_session())
-            argv = cth_models.reopen_argv(
-                str(manifest), sys.executable, _REPO_ROOT,
-                os.environ.get("COPILOT_HOME", ""))
+                visualizer=self.visualizer_panel.export_live_session(),
+                reason=reason)
+            if reason == "update":
+                argv, env = updater.restart_command(
+                    str(manifest), sys.executable, _REPO_ROOT)
+            else:
+                argv, env = cth_models.reopen_argv(
+                    str(manifest), sys.executable, _REPO_ROOT,
+                    os.environ.get("COPILOT_HOME", "")), None
             log_path = ward / "reopen.log"
             with open(log_path, "wb") as log:
                 proc = subprocess.Popen(
                     argv, stdin=subprocess.DEVNULL, stdout=log,
-                    stderr=subprocess.STDOUT, start_new_session=True)
+                    stderr=subprocess.STDOUT, start_new_session=True,
+                    env=env, cwd=_REPO_ROOT if env is not None else None)
         except (OSError, ValueError) as exc:
             if manifest is not None:
                 reopen.discard(manifest)
-            self._error(f"Could not start the Cth.ai setup:\n{exc}")
+            self._error(f"{text['start_failed']}:\n{exc}")
             return
-        dialog = QProgressDialog("Opening the app inside Cth.ai…",
-                                 "Cancel", 0, 0, self)
-        dialog.setWindowTitle("Reopen in Cth.ai")
+        dialog = QProgressDialog(text["opening"], "Cancel", 0, 0, self)
+        dialog.setWindowTitle(text["title"])
         dialog.setWindowModality(Qt.WindowModal)
         dialog.setAutoClose(False)
         dialog.setAutoReset(False)
@@ -4698,7 +5010,8 @@ class MainWindow(QMainWindow):
         timer.setInterval(self.REOPEN_POLL_MS)
         self._reopen_state = {"proc": proc, "manifest": manifest,
                               "log": log_path, "dialog": dialog,
-                              "timer": timer, "start": time.monotonic()}
+                              "timer": timer, "start": time.monotonic(),
+                              "text": text}
         dialog.canceled.connect(self._cancel_reopen)
         timer.timeout.connect(self._poll_reopen)
         timer.start()
@@ -4728,7 +5041,7 @@ class MainWindow(QMainWindow):
             return
         self._stop_reopen_proc(st["proc"])
         reopen.discard(st["manifest"])
-        self.statusBar().showMessage("Reopen in Cth.ai cancelled.")
+        self.statusBar().showMessage(st["text"]["cancelled"])
 
     def _poll_reopen(self) -> None:
         st = getattr(self, "_reopen_state", None)
@@ -4750,7 +5063,7 @@ class MainWindow(QMainWindow):
                 (f"The new window is open and loading your work… "
                  f"{int(waited)}s\nLarge reports can take a few minutes."
                  if started else
-                 f"Opening the app inside Cth.ai… {int(waited)}s")
+                 f"{st['text']['opening']} {int(waited)}s")
                 + "\nThis window closes once the new one has loaded your "
                 "work.")
             return
@@ -4762,7 +5075,7 @@ class MainWindow(QMainWindow):
         elif rc is not None:
             why = (f"The new window closed (exit status {rc}) before it had "
                    "loaded your work." if started else
-                   f"The Cth.ai setup ended (exit status {rc}) before the "
+                   f"{st['text']['ended']} (exit status {rc}) before the "
                    "new window opened.")
         else:
             why = (f"The new window did not open within "
@@ -4786,7 +5099,11 @@ class MainWindow(QMainWindow):
             return False
         reopen.note(f"restored in {time.monotonic() - t0:.1f}s")
         reopen.mark_ready(manifest)
-        if cth_models.find_wrapper():
+        if snap.get("reason") == "update":
+            self.notify(f"Updated to version {__version__}.", "ok",
+                        action="What's new", callback=self.show_update_dialog,
+                        msec=10000)
+        elif cth_models.find_wrapper():
             self.notify("Reopened inside Cth.ai — free models now answer "
                         "without the extra setup delay.", "ok", msec=8000)
         else:

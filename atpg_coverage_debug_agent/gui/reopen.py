@@ -1,4 +1,5 @@
-"""Carry the open work over when the GUI reopens itself inside Cth.ai."""
+"""Carry the open work over when the GUI reopens itself (inside Cth.ai, or
+after an update)."""
 
 from __future__ import annotations
 
@@ -26,7 +27,8 @@ TIMEOUT_S = 180
 def write_snapshot(parent: Path, partitions: List[dict], active_idx: int,
                    report: Optional[AnalysisReport],
                    base_report: Optional[AnalysisReport],
-                   tab: str, visualizer: Optional[dict] = None) -> Path:
+                   tab: str, visualizer: Optional[dict] = None,
+                   reason: str = "cthai") -> Path:
     """Save the open reports into a new private directory; return the manifest.
 
     *partitions* holds ``{"name", "report", "base_report"}`` dicts (a
@@ -48,7 +50,8 @@ def write_snapshot(parent: Path, partitions: List[dict], active_idx: int,
         entries.append(entry)
     manifest = {"version": 1, "created": time.time(),
                 "multi": bool(partitions), "active": max(active_idx, 0),
-                "tab": tab, "reports": entries, "visualizer": visualizer}
+                "tab": tab, "reports": entries, "visualizer": visualizer,
+                "reason": reason}
     path = folder / MANIFEST
     path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return path
@@ -72,7 +75,8 @@ def read_snapshot(manifest: str) -> dict:
     return {"multi": bool(data.get("multi")),
             "active": int(data.get("active") or 0),
             "tab": str(data.get("tab") or ""), "partitions": parts,
-            "visualizer": data.get("visualizer") or None}
+            "visualizer": data.get("visualizer") or None,
+            "reason": str(data.get("reason") or "cthai")}
 
 
 def note(message: str) -> None:

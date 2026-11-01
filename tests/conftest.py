@@ -28,6 +28,8 @@ def _isolated_user_profile_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("ATPG_INPUT_DISCOVERY", "0")
     # The shared Cth.ai catalogue would add the free models to every panel.
     monkeypatch.setenv("ATPG_CTHAI_CATALOG", str(tmp_path / "no_cthai.json"))
+    # Every MainWindow would otherwise ask GitHub for a newer version.
+    monkeypatch.setenv("ATPG_UPDATE_CHECK", "0")
 
 
 @pytest.fixture

@@ -374,6 +374,24 @@ Then:
 The in-app **Help** (`?` in the menu) documents every tab and explains how each
 conclusion is reached.
 
+### Updates
+
+The GUI checks `origin/main` on GitHub at start-up and every 30 minutes. When a
+newer version is published it shows the release notes and offers **Update and
+restart** (`git pull --ff-only`, `pip install -r requirements.txt` when it
+changed, an import check, then a restart that keeps the open work). A shared
+copy the user cannot write to only offers **Restart now** once its owner has
+updated it. `ATPG_UPDATE_CHECK=0` disables the check.
+
+**Publishing an update (maintainer):** bump `"version"` in `release.json`, add
+a matching entry with short user-facing `notes` at the top of `"releases"`,
+commit and push to `main`. Pushes that do not bump the version are not
+announced.
+
+> **Every change users can notice must bump `release.json`** — whether you
+> edit the code yourself or a coding agent does (see `AGENTS.md`). Without the
+> bump, users with the GUI open or closed are never told about the change.
+
 ---
 
 ## Using the AI Debug Agent

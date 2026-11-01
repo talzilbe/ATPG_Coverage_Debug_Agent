@@ -74,6 +74,10 @@ class AppSettings:
     getting_started_done: List[str] = field(default_factory=list)
     #: A new netlist refills the fault list and constraints from its run folder.
     auto_fill_inputs: bool = True
+    #: The user chose "Skip this version" for this published version.
+    update_skipped_version: str = ""
+    #: The newest version the update notice was already shown for.
+    update_notified_version: str = ""
 
     def remember_inputs(self, entry: Dict[str, str], limit: int = 8) -> None:
         """Put *entry* at the front of :attr:`recent_inputs`, without duplicates."""
