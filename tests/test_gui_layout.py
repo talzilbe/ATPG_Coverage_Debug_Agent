@@ -61,10 +61,10 @@ def test_the_triage_tab_title_shows_its_ampersand(window):
     assert "Triage && Fix Plan" in _titles(window)
 
 
-def test_a_new_user_sees_five_tabs(window):
+def test_a_new_user_sees_six_tabs(window):
     assert _titles(window) == ["Summary", "Triage && Fix Plan",
-                               "Coverage Loss Table", "AI Debug Agent",
-                               "Tessent Visualizer"]
+                               "Coverage Loss Table", "Compare Runs",
+                               "Agent Smith", "Tessent Visualizer"]
     assert {"Logs / Warnings", "Skills", "Custom Skills"} <= set(
         _titles(window, visible_only=False))
 

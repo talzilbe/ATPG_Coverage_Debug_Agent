@@ -219,7 +219,7 @@ def test_transcript_carries_diagnosis_and_turns_in_order(panel):
     panel._append_chat("Agent", "top/u_alu carries most of it.")
     panel._append_chat("You", "And the fix?")
     md = panel.chat_transcript()
-    assert md.startswith("# ATPG Coverage Debug Agent")
+    assert md.startswith("# Agent Smith")
     assert "- Backend: cli" in md
     assert "## Initial diagnosis" in md
     assert "## Follow-up conversation" in md

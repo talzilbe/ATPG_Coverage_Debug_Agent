@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 from .. import __version__, updater
 from ..app import AnalysisInputs, PartitionInputs, _design_name
 from ..agent import cth_models
-from ..analysis import investigate, regression, report_edit
+from ..analysis import investigate, report_edit
 from ..analysis.input_discovery import InputDiscovery, discover_inputs
 from ..config.settings import AppSettings
 from ..models import AnalysisReport, FaultAnalysisResult
@@ -60,6 +60,7 @@ from .input_check import CHECKS, ERROR, OK, WARN, InputCheck, classify_file
 from .preferences import PreferencesDialog
 from . import reopen, shortcuts, theme
 from .toast import Toast
+from .compare_panel import ComparePanel
 from .triage_panel import TriagePanel
 from .visualizer_panel import VisualizerPanel
 from .workers import start_worker, start_multi_worker
@@ -128,7 +129,7 @@ _WELCOME_HTML = """
       where to start.</li>
   <li>Work the <b>Triage &amp; Fix Plan</b> tab, then drill into single
       faults in the <b>Coverage Loss Table</b>.</li>
-  <li>Optionally ask the <b>AI Debug Agent</b> for an explanation.</li>
+  <li>Optionally ask <b>Agent Smith</b> for an explanation.</li>
 </ol>
 <p style="color:#555;">New here? Click <b>Try the demo data</b> above to load
 a small example design. <b>Ctrl+Shift+P</b> finds any command by name,
@@ -161,11 +162,11 @@ _HELP_HTML = """
   th { background: #eef2f7; }
 </style></head><body>
 
-<h1>ATPG Coverage-Loss Debug Agent &mdash; Help</h1>
+<h1>Agent Smith &mdash; Help</h1>
 <p>This tool analyses <b>structural</b> (non-simulation) ATPG coverage loss. It
 maps untestable / unobservable / uncontrollable faults onto your gate-level
 netlist, root-causes them, ranks the categories worth debugging, proposes
-concrete fixes with runnable commands, and lets an AI agent explain the
+concrete fixes with runnable commands, and lets Agent Smith (the AI agent) explain the
 results. Everything below is organised in the order you would normally use
 it.</p>
 
@@ -174,14 +175,14 @@ it.</p>
 <b>&#9654; Analyze</b> button &rarr; 3) read the box at the top of the
 <b>Summary</b> tab, then work the <b>Triage &amp; Fix Plan</b> tab
 &rarr; 4) drill into individual faults in the <b>Coverage Loss Table</b>
-&rarr; 5) optionally run the <b>AI Debug Agent</b> for an explanation.
+&rarr; 5) optionally run <b>Agent Smith</b> for an explanation.
 First time? <b>Try the demo data</b> (Summary tab, or <b>Help</b> menu) loads
 a small example design so you can explore before using your own files.</div>
 
 <h2>Finding your way around &mdash; and getting things back</h2>
 <p><b>Guided tour.</b> After your first analysis a yellow bar above the tabs
 walks through Summary &rarr; Categories &rarr; Fix Plan &rarr; Coverage Loss
-Table &rarr; AI agent (<b>Next &rsaquo;</b> / <b>&lsaquo; Back</b> /
+Table &rarr; Agent Smith (<b>Next &rsaquo;</b> / <b>&lsaquo; Back</b> /
 <b>Skip tour</b>). <b>Help &rarr; Show the Guided Tour</b> replays it. Tabs
 with nothing to show yet offer <i>Try the demo data</i>, <i>Load a saved
 report</i> and <i>Pick my own files</i>. The window size and every divider
@@ -210,14 +211,14 @@ removed: everything else is one click away, and this table says where.</p>
 <tr><td>Jumping between the main tabs</td>
     <td><b>View &rarr; Go to Tab</b>, or <code>Ctrl+1</code> Summary,
     <code>Ctrl+2</code> Triage &amp; Fix Plan, <code>Ctrl+3</code> Coverage
-    Loss Table, <code>Ctrl+4</code> AI Debug Agent, <code>Ctrl+5</code>
-    Tessent Visualizer.</td></tr>
-<tr><td>The AI agent's connection settings (they fold away after the first
+    Loss Table, <code>Ctrl+4</code> Agent Smith, <code>Ctrl+5</code>
+    Tessent Visualizer, <code>Ctrl+6</code> Compare Runs.</td></tr>
+<tr><td>Agent Smith's connection settings (they fold away after the first
     successful run)</td>
-    <td><b class="k">Edit connection &#9662;</b> on the AI Debug Agent tab.
+    <td><b class="k">Edit connection &#9662;</b> on the Agent Smith tab.
     <b class="k">Done &mdash; hide these settings</b> folds them again.</td></tr>
 <tr><td>The <b>Assembled Prompt</b> and <b>Agent Tool Trace</b> panes</td>
-    <td><b class="k">Show prompt &amp; tool trace</b> on the AI Debug Agent
+    <td><b class="k">Show prompt &amp; tool trace</b> on the Agent Smith
     tab. They also open by themselves when <b>Verify</b> or <b>Build Prompt
     Only</b> writes into them.</td></tr>
 <tr><td>Build Prompt Only, Copy / Save Prompt, Copy / Save Response,
@@ -302,7 +303,7 @@ hides it again; a queued partition stays queued).</p>
       above, exactly as before.</li>
   <li class="step">After the run, an <b class="k">Active partition</b> dropdown
       appears above the tabs. Switching it re-loads that partition's full
-      report into every tab &mdash; Summary, Coverage Loss Table, AI agent and
+      report into every tab &mdash; Summary, Coverage Loss Table, Agent Smith and
       Edit Report all act on the selected partition, and each keeps its own
       edits.</li>
 </ul>
@@ -343,9 +344,12 @@ derived name. The saved file is a full report you can re-open with
     remembers which files it wrote.</td></tr>
 <tr><td><b class="k">More &#9662;</b> &rarr; Compare with a previous
     report</td>
-    <td>Load a previous (baseline) JSON report and diff it against the current
-    one: <b>regressed</b> (new loss), <b>fixed</b>, and <b>changed</b> faults.
-    You can then ask the AI agent &ldquo;what changed vs the baseline?&rdquo;</td></tr>
+    <td>Pick a previous (baseline) JSON report: the <b>Compare Runs</b> tab
+    opens with it as run A and the current analysis as run B and compares
+    them &mdash; see section 8.</td></tr>
+<tr><td><b class="k">More &#9662;</b> &rarr; Compare two runs</td>
+    <td>Open the <b>Compare Runs</b> tab to compare any two runs (files,
+    saved reports or the current analysis) &mdash; see section 8.</td></tr>
 <tr><td><b class="k">More &#9662;</b> &rarr; Edit report (waive faults)</td>
     <td>Waive faults and recompute coverage &mdash; see section 4.</td></tr>
 <tr><td><b class="k">Auto-save report</b> (checkbox)</td>
@@ -366,13 +370,13 @@ rather than the title bar:</p>
 </table>
 <p>These drive the window through Qt directly, so they work even on remote X
 sessions whose window manager ignores the title-bar maximize button. The same
-<b>View</b> menu also holds <b>Go to Tab</b> (<code>Ctrl+1</code>&hellip;<code>Ctrl+5</code>)
+<b>View</b> menu also holds <b>Go to Tab</b> (<code>Ctrl+1</code>&hellip;<code>Ctrl+6</code>)
 and the advanced tabs (see <i>Finding your way around</i> above).</p>
 
 <h2>3. Result tabs</h2>
-<p>Five tabs are always shown: <b>Summary</b>, <b>Triage &amp; Fix Plan</b>,
-<b>Coverage Loss Table</b>, <b>AI Debug Agent</b> and <b>Tessent
-Visualizer</b>. <b>Logs / Warnings</b>, <b>Skills</b> and <b>Custom
+<p>Six tabs are always shown: <b>Summary</b>, <b>Triage &amp; Fix Plan</b>,
+<b>Coverage Loss Table</b>, <b>Compare Runs</b> (section 8), <b>AI Debug
+Agent</b> and <b>Tessent Visualizer</b>. <b>Logs / Warnings</b>, <b>Skills</b> and <b>Custom
 Skills</b> are advanced tabs, hidden until you open them from the
 <b>View</b> menu.</p>
 <h3>Summary</h3>
@@ -382,7 +386,7 @@ fault coverage, how many faults lose coverage, how many of those are
 warnings (click the count to read them). Under <b>Where to start</b> it lists
 the biggest coverage-loss categories with the first fix the Fix Plan proposes
 for each; click a category to open it on the Triage tab. The <b>Next</b>
-links jump to the Triage tab, the fault table, the AI agent or the full
+links jump to the Triage tab, the fault table, Agent Smith or the full
 report in a browser.</p>
 <p>Below the box is the full HTML report: coverage metric, fault-class /
 subtype breakdown, top
@@ -436,7 +440,7 @@ carry different weight &mdash; see section&nbsp;5 for how each is derived.</p>
       to test. <b>Export category faults&hellip;</b> writes one CSV and one
       JSON per category into a folder you choose, each holding every fault in
       that category &mdash; the CSV for spreadsheet or pandas triage, the JSON
-      for the AI agent. The Markdown and HTML reports link to the same files,
+      for Agent Smith. The Markdown and HTML reports link to the same files,
       and the agent can read a category in-band with
       <code>list_category_faults</code> instead.</li>
   <li class="step"><b>Where the loss is</b> &mdash; hierarchy clustering. A
@@ -460,7 +464,7 @@ scan-boundary flags, and the diagnosed root cause.</p>
       confidence; <b>Export Filtered CSV</b> saves just the visible rows.</li>
   <li class="step"><b>Click a row</b> to see full per-fault evidence in the
       Details panel on the right.</li>
-  <li class="step"><b>Right-click a row</b> to <i>Ask the AI agent about this
+  <li class="step"><b>Right-click a row</b> to <i>Ask Agent Smith about this
       fault</i>, <i>Inspect in Tessent Visualizer</i> (see
       section&nbsp;7), or <i>Exclude selected fault(s)</i> from the
       report.</li>
@@ -482,7 +486,7 @@ card has an enable checkbox and tunable parameters; changes persist.</p>
 <p>Advanced tab (<b>View &rarr; Open Custom Skills</b>). Load your own Python
 skills from a directory, or write one in the built-in
 editor from the provided template, to add project-specific detectors. Loaded
-custom skills appear on the Skills tab and become AI agent tools.</p>
+custom skills appear on the Skills tab and become Agent Smith tools.</p>
 
 <h3>Tessent Visualizer</h3>
 <p>Opens the vendor viewer on this same design in one click, so a structural
@@ -678,7 +682,8 @@ latter is only a naming hint), ranked by fault count, before
 <code>report_black_boxes</code> confirms them.</p>
 
 <h3>Learning from re-runs</h3>
-<p><b>More &#9662; &rarr; Compare with a previous report&hellip;</b> now also
+<p><b>More &#9662; &rarr; Compare with a previous report&hellip;</b> (the
+<b>Compare Runs</b> tab) also
 shows, for every fix the baseline proposed, how its category changed: faults
 before and after, how many left the coverage loss and how many moved to
 another category. Tick the fixes you actually applied and press <b>Save ticked
@@ -689,7 +694,7 @@ recovered nothing goes last, and its evidence shows a <b>past re-runs</b>
 line. Only measured before/after counts are stored.</p>
 
 <h3>Honesty guardrails</h3>
-<p>Two checks run over everything the tool generates, and over the AI agent's
+<p>Two checks run over everything the tool generates, and over Agent Smith's
 answers:</p>
 <ul>
   <li class="step"><b>Copy-exact paths</b> &mdash; every hierarchy path must
@@ -715,10 +720,11 @@ the way ATPG does, so the blocking sources and site profiles are
 <b>estimates</b>. Confirm them in a real tool session before acting on
 anything expensive.</p>
 
-<h2>6. AI Debug Agent &mdash; usage guide</h2>
-<p>The agent explains coverage loss using an evidence-driven ATPG/DFT prompt.
+<h2>6. Agent Smith &mdash; usage guide</h2>
+<p>Agent Smith is the AI agent. It explains coverage loss using an
+evidence-driven ATPG/DFT prompt.
 It reads only the deterministic report, so it cannot invent faults. Run an
-Analyze first, then open the <b>AI Debug Agent</b> tab.</p>
+Analyze first, then open the <b>Agent Smith</b> tab.</p>
 
 <h3>Step 1 &mdash; choose a backend (LLM Backend box)</h3>
 <p>Fill this box in once. After the first successful run it folds into a
@@ -1013,6 +1019,12 @@ session, the agent offers to open the <b>Tessent Visualizer</b> tab first
           <code>mode=summary</code> for the counts, or
           <code>regressed</code> / <code>fixed</code> / <code>changed</code>
           for the faults.</td></tr>
+      <tr><td><code>compare_runs</code></td><td>After <b>Ask Agent
+          Smith</b> on the <b>Compare Runs</b> tab: the two-run
+          comparison &mdash; coverage A/B, the faults that moved and why,
+          constraint and netlist differences, hotspots and the gap plan
+          (<code>view=overview | categories | moves | fault | constraints |
+          netlist | hotspots | gap_plan | renames</code>).</td></tr>
       <tr><td><code>read_spill</code></td><td>When a tool answer was too
           large and got shortened, it says so and names a file holding the
           complete answer; this reads that file page by page, so the agent
@@ -1034,8 +1046,8 @@ they open by themselves when Verify or Build Prompt Only writes into
 them.</p>
 <table>
 <tr><th>Button</th><th>Use</th></tr>
-<tr><td><b class="k">Run AI Debug Agent</b> / <b class="k">Run Agentic
-    Agent</b></td><td>Generate the A&ndash;F
+<tr><td><b class="k">Run Agent Smith</b> / <b class="k">Run Agent Smith
+    (quick)</b></td><td>Generate the A&ndash;F
     diagnosis. Output streams into the Agent Response pane and is then laid
     out for reading (see <i>Reading the answer</i> below); fault ids are
     clickable and focus the row in the table.</td></tr>
@@ -1275,7 +1287,7 @@ the remote machine cannot see this host's <code>/tmp</code>.</li>
 <code>localhost:N</code> display is not, and <i>Ready to launch?</i> says so.</li>
 <li>Right-click &ldquo;Open signal in Tessent Visualizer&rdquo; still works:
 the remote session accepts connections only from this machine, with the
-per-session token, so the AI agent can measure there too.</li>
+per-session token, so Agent Smith can measure there too.</li>
 <li>The job can wait in the Netbatch queue for a while before Tessent opens.
 While it waits, the line next to <b class="k">Launch Visualizer</b> shows the
 job id and its Netbatch state (for example <i>Wait (not candidate yet)</i>),
@@ -1334,7 +1346,7 @@ places:</p>
       signals identified as blocking that category;</li>
   <li>the <b>Fix Plan</b>, on a proposal's hotspot path;</li>
   <li>the <b>Coverage Loss Table</b>, on any fault row;</li>
-  <li>the <b>AI Debug Agent</b>'s <b>Agent Response</b> and <b>Follow-up
+  <li>the <b>Agent Smith</b> tab's <b>Agent Response</b> and <b>Follow-up
       Chat</b> text, on any hierarchy path the agent mentions. A path the
       analysed design does not contain is <b>greyed out</b> (the agent may have
       shortened or invented it); <b class="k">Copy path</b> stays available.
@@ -1368,7 +1380,7 @@ this application talks to it. It is deliberately narrow:</p>
 the channel off entirely; the launch then works exactly as before, and the
 signal action reports that the profile disables it.</p>
 
-<h3>Letting the AI agent run commands in the session</h3>
+<h3>Letting Agent Smith run commands in the session</h3>
 <p>With the Copilot CLI backend in <b class="k">Deep investigation</b> mode, the agent
 can ask to run a Tcl script in the running session &mdash; to check something
 the offline analysis cannot see, or because you asked it to. This needs the
@@ -1412,8 +1424,130 @@ itself fails, the terminal window stays open holding the error rather than
 closing instantly.</p>
 <p>Once configured, the launch details travel with the report: they are saved
 in the session file, printed in the Markdown and HTML reports under
-<i>Reproduce in Tessent Visualizer</i>, and offered to the AI agent through the
+<i>Reproduce in Tessent Visualizer</i>, and offered to Agent Smith through the
 <code>visualizer_commands</code> tool.</p>
+
+<h2>8. Compare Runs &mdash; why coverage moved between two runs</h2>
+<p>The <b>Compare Runs</b> tab (<code>Ctrl+6</code>) compares two ATPG runs:
+<b>A</b>, the baseline, and <b>B</b>, the new run. Each can have its own
+netlist, fault list and constraints. It answers <i>why did coverage drop (or
+rise)?</i>, <i>what is the key difference between the two runs?</i> and
+<i>what do I do to close the gap?</i></p>
+
+<h3>How to run it</h3>
+<p>Four numbered steps on the tab. You do <b>not</b> need to run Agent Smith
+first. If an analysis is open, it is already filled in as run B and run A is
+set to a saved report &mdash; usually you only pick A's report and click
+twice.</p>
+<ol>
+  <li class="step"><b>1 &middot; Run A &mdash; Baseline (before)</b>: choose
+      where the earlier run comes from:
+      <ul>
+        <li><b>Analyze files</b> &mdash; its netlist, fault list and
+            (optional) constraint file. Choosing the netlist fills in the
+            fault list and constraints found in the same run folder, with a
+            note under each; change them if they are not that run's
+            files.</li>
+        <li><b>Saved report</b> &mdash; a <code>.json</code> written by
+            <b>Save Report</b>. A saved report stores only its coverage-loss
+            faults, so a fault it detected shows as &ldquo;not loss&rdquo;
+            without a class.</li>
+        <li><b>Current analysis</b> &mdash; the analysis open in the main
+            window.</li>
+      </ul>
+      Give it a short <b>Name</b> if you like (filled in from the folder
+      otherwise).</li>
+  <li class="step"><b>2 &middot; Run B &mdash; New (after)</b>: the same for
+      the new run. <b>&#8644;</b> swaps A and B.</li>
+  <li class="step"><b>3 &middot; &#9654; Compare</b>. Runs given as files are
+      analysed first (Cancel stops it); then the faults are matched and every
+      difference is attributed. The Overview shows the result and a
+      <b>What next?</b> list. The inputs are remembered for next time.</li>
+  <li class="step"><b>4 &middot; Ask Agent Smith</b> (also in What
+      next?). Run B opens in the main tabs and Agent Smith starts by
+      itself, with the model and mode chosen on its tab. A yellow banner
+      shows it is explaining the comparison; its answer gives the key
+      differences, why coverage changed and the steps to close the gap. Ask
+      follow-up questions in its chat. <b>&larr; Back to Compare Runs</b>
+      returns here; <b>Stop comparing</b> makes it a normal single-run agent
+      again. If the agent is not set up yet (Copilot CLI or sign-in
+      missing), you are told what is missing instead.</li>
+</ol>
+<p><b>Export</b> (button, or What next?) writes the comparison as an HTML or
+Markdown report, including the agent's explanation once it has run.
+<b>More &#9662; &rarr; Compare with a previous report&hellip;</b> is a
+shortcut: it asks for a saved report, puts it in A, puts the current analysis
+in B and compares at once.</p>
+
+<h3>How faults are matched &mdash; renamed hierarchy</h3>
+<p>The same fault is recognised in both runs by its path and stuck-at value.
+If B's netlist renamed or wrapped part of the hierarchy (for example
+<code>top/core</code> became <code>top/core_wrap/core</code>), the same fault
+has a different path and would look removed from A and new in B. The tool
+detects such prefix renames and maps A's paths onto B's; a path is renamed
+only when the renamed path really exists in B. When a rename is used, a
+<b>Hierarchy matching</b> box appears after Compare saying which; otherwise
+it stays hidden (open it from <b>What next? &rarr; Hierarchy matching
+options</b>). To change them, untick
+<b>Detect renamed / wrapped hierarchy automatically</b> to match exact paths only, or open
+<b>Edit renames</b>: untick a rename, edit its prefixes, add your own, and
+press <b>Re-compare with these renames</b> (the runs are not analysed
+again).</p>
+
+<h3>The results</h3>
+<ul>
+  <li><b>Overview</b> &mdash; test coverage, fault coverage and ATPG
+      effectiveness for A, B and the change; the coverage roles; and the
+      faults that moved, <i>by cause</i>: how many became coverage loss and
+      how many stopped being loss for each reason. Warnings say when the two
+      runs are not directly comparable (different fault model or collapsing,
+      very different fault-list sizes, a saved-report side, waived
+      faults).</li>
+  <li><b>Categories</b> &mdash; each fault class / subclass with its count in
+      A and B and the main cause of what moved in and out.</li>
+  <li><b>Fault moves</b> &mdash; every fault whose status or class changed,
+      filterable by change, cause, path or category. Right-click a row to copy
+      the path or open it in the Tessent Visualizer.</li>
+  <li><b>Constraints</b> &mdash; directives added, removed or changed between
+      the two constraint files, and how many moved faults each reaches.</li>
+  <li><b>Netlist</b> &mdash; cell, flop, scan, non-scan and tie-cell totals,
+      modules added or removed, and the instance paths whose content
+      changed.</li>
+  <li><b>Hotspots</b> &mdash; the hierarchy areas whose coverage loss changed
+      the most.</li>
+  <li><b>Gap plan</b> &mdash; for each reason faults became loss in B, what to
+      do, the fixes that apply with their commands, and example faults. Below
+      it, <b>Did A's fixes work?</b> measures each fix A's plan proposed; tick
+      the ones you applied and save them to the fix history.</li>
+</ul>
+
+<h3>How a moved fault gets its cause</h3>
+<p>The first matching reason, in this order:</p>
+<table>
+<tr><th>Cause</th><th>Meaning</th></tr>
+<tr><td>Fault list scope</td><td>The fault exists in only one run's fault
+    list: new or removed logic, or a different fault model or
+    collapsing.</td></tr>
+<tr><td>Constraint change</td><td>A constraint added, removed or changed in B
+    reaches the fault.</td></tr>
+<tr><td>Not found in the netlist</td><td>The fault could not be mapped, so no
+    structural reason can be given.</td></tr>
+<tr><td>Constant driver</td><td>A tie cell or tied net drives the
+    site.</td></tr>
+<tr><td>Scan</td><td>A non-scan or unstitched flop next to the
+    site.</td></tr>
+<tr><td>ATPG effort</td><td>An aborted class (<code>.AAB</code> /
+    <code>.EAB</code>); a changed abort limit is named when there is
+    one.</td></tr>
+<tr><td>Netlist change in the region</td><td>The netlist changed in the
+    hierarchy around the fault.</td></tr>
+<tr><td>No input difference found</td><td>Neither the constraints nor the
+    netlist summary differ around the fault: the difference is in how ATPG was
+    run. The tool says so rather than guessing.</td></tr>
+</table>
+<p>Like the rest of the tool, the comparison only counts faults that already
+moved; it never predicts what a fix will recover &mdash; re-run ATPG and
+compare again.</p>
 
 </body></html>
 """
@@ -1426,7 +1560,7 @@ learn the first time and quick to drive every day after that.</p>
 <a name="checklist"></a><h3>Getting Started checklist</h3>
 <p>Until you have done each step once, the top of the <b>Summary</b> tab shows a
 five-step checklist: <i>pick the inputs &rarr; Analyze &rarr; review Triage
-&amp; Fix Plan &rarr; ask the AI agent &rarr; open the design in Tessent
+&amp; Fix Plan &rarr; ask Agent Smith &rarr; open the design in Tessent
 Visualizer</i>. Each step ticks itself when you do it, and its button takes you
 straight there. <b>Hide checklist</b> removes it; <b>Help &rarr; Getting Started
 Checklist</b> brings it back. Progress is remembered between sessions.</p>
@@ -1452,7 +1586,7 @@ that row of the Coverage Loss Table.</p>
 <p><code>Ctrl+F</code> does the natural thing for the tab you are on: on the
 <b>Coverage Loss Table</b> it puts the cursor in the filter box; on the
 <b>Summary</b>, the <b>Triage</b> Categories / Fix Plan details and the
-<b>AI agent</b>'s answer it opens a find bar above the tabs (<b>Enter</b> next
+<b>Agent Smith</b> answer it opens a find bar above the tabs (<b>Enter</b> next
 match, <b>Shift+Enter</b> previous, <b>Esc</b> close).</p>
 
 <a name="undo"></a><h3>Undo a waiver</h3>
@@ -1466,12 +1600,12 @@ next Analyze or Load Report.</p>
 <p>When the application starts and a GitHub token is already available
 (saved on the Authentication tab, or in <code>COPILOT_GITHUB_TOKEN</code> /
 <code>GH_TOKEN</code> / <code>GITHUB_TOKEN</code>), the Copilot sign-in is
-checked in the background, so the AI agent is ready to run without pressing
+checked in the background, so Agent Smith is ready to run without pressing
 <b>Check authentication</b>. The agent item in the status bar shows the
 result; if the check fails, a notice says so and its <b>Fix sign-in</b>
 button opens the Authentication tab.</p>
 <p>The right end of the status bar always shows the loaded design with its
-coverage-loss count and test coverage, whether the AI agent is ready to run,
+coverage-loss count and test coverage, whether Agent Smith is ready to run,
 and whether a Tessent Visualizer session is live. Click any of them to go to
 that tab. Short confirmations (files assigned, waiver applied, report loaded)
 appear as a notice in the bottom-right corner that fades on its own; only
@@ -1541,8 +1675,9 @@ _HELP_ANCHORS = [
     ("<h3>Logs / Warnings</h3>", "logs"),
     ("<h3>Skills</h3>", "skills"),
     ("<h2>4. Edit Report", "edit"),
-    ("<h2>6. AI Debug Agent", "agent"),
+    ("<h2>6. Agent Smith", "agent"),
     ("<h2>7. Tessent Visualizer", "visualizer"),
+    ("<h2>8. Compare Runs", "compare"),
 ]
 
 
@@ -1560,9 +1695,10 @@ _HELP_HTML = _build_help_html(_HELP_HTML)
 #: Help anchor for each tab title (the "?" in the tab bar).
 _TAB_HELP = {
     "Summary": "summary", "Triage & Fix Plan": "triage",
-    "Coverage Loss Table": "table", "AI Debug Agent": "agent",
+    "Coverage Loss Table": "table", "Agent Smith": "agent",
     "Tessent Visualizer": "visualizer", "Logs / Warnings": "logs",
     "Skills": "skills", "Custom Skills": "skills",
+    "Compare Runs": "compare",
 }
 
 
@@ -1593,10 +1729,10 @@ TOUR_STEPS = [
      "predicts a gain \u2014 the re-run measures it."),
     ("Coverage Loss Table",
      "<b>4/5 &nbsp;Every fault.</b> Filter, sort, and select a row for its "
-     "evidence on the right. Right-click a row to ask the AI agent about it or "
+     "evidence on the right. Right-click a row to ask Agent Smith about it or "
      "open it in Tessent Visualizer."),
-    ("AI Debug Agent",
-     "<b>5/5 &nbsp;AI agent.</b> The line at the top says what is still "
+    ("Agent Smith",
+     "<b>5/5 &nbsp;Agent Smith.</b> The line at the top says what is still "
      "missing (CLI, sign-in). Pick <i>Deep investigation</i> and press Run "
      "for a written diagnosis you can question further."),
 ]
@@ -1924,7 +2060,7 @@ class _FilePicker(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"ATPG Coverage-Loss Debug Agent  v{__version__}")
+        self.setWindowTitle(f"Agent Smith  v{__version__}")
         self.resize(1400, 900)
 
         self._report: Optional[AnalysisReport] = None
@@ -2076,6 +2212,8 @@ class MainWindow(QMainWindow):
             self.agent_panel.import_settings(s.agent)
         if getattr(s, "visualizer", None):
             self.visualizer_panel.import_settings(s.visualizer)
+        if getattr(s, "compare_runs", None):
+            self.compare_panel.import_settings(s.compare_runs)
         if s.last_faults:
             self.visualizer_panel.set_analysis_faults(s.last_faults)
         if s.custom_skills_dir:
@@ -2225,7 +2363,7 @@ class MainWindow(QMainWindow):
         self.save_report_btn.clicked.connect(self.on_save_report)
         self.load_report_btn = QPushButton("Load Report")
         self.load_report_btn.setToolTip(
-            "Load a previously saved report and work on it (tables + AI agent) "
+            "Load a previously saved report and work on it (tables + Agent Smith) "
             "without re-analyzing.")
         self.load_report_btn.clicked.connect(self.on_load_report)
 
@@ -2249,10 +2387,16 @@ class MainWindow(QMainWindow):
         more_menu = QMenu(self.more_btn)
         self.compare_action = more_menu.addAction("Compare with a previous report…")
         self.compare_action.setToolTip(
-            "Load a baseline report (a previous run) and diff it against the "
-            "current one — regressed / fixed / changed faults — then ask the AI "
-            "agent what changed.")
+            "Compare the current analysis (as run B) with a saved report (as "
+            "run A) on the Compare Runs tab: why coverage moved and how to "
+            "close the gap.")
         self.compare_action.triggered.connect(self.on_compare_report)
+        self.compare_runs_action = more_menu.addAction("Compare two runs…")
+        self.compare_runs_action.setToolTip(
+            "Open the Compare Runs tab to compare any two runs: files, saved "
+            "reports or the current analysis.")
+        self.compare_runs_action.triggered.connect(
+            lambda *_: self._switch_to_tab("Compare Runs"))
         self.edit_action = more_menu.addAction("Edit report (waive faults)…")
         self.edit_action.setToolTip(
             "Waive whole classes (AU/UO/UC), specific subtypes (e.g. "
@@ -2297,7 +2441,7 @@ class MainWindow(QMainWindow):
         self.partition_selector = QComboBox()
         self.partition_selector.setToolTip(
             "Switch the partition shown in every tab below (Summary, table, "
-            "AI agent, Edit Report). Each partition keeps its own report and "
+            "Agent Smith, Edit Report). Each partition keeps its own report and "
             "edits.")
         self.partition_selector.currentIndexChanged.connect(
             self._on_partition_selected)
@@ -2327,6 +2471,18 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.triage_panel, "Triage && Fix Plan")
         self._table_tab = self._build_table_tab()
         self.tabs.addTab(self._table_tab, "Coverage Loss Table")
+        self.compare_panel = ComparePanel()
+        self.compare_panel.set_current_provider(self._current_for_compare)
+        self.compare_panel.set_answer_provider(self._comparison_answer)
+        self.compare_panel.config_changed.connect(self._save_settings)
+        self.compare_panel.status_message.connect(
+            lambda msg: self.statusBar().showMessage(msg))
+        self.compare_panel.explain_requested.connect(self.explain_comparison)
+        compare_scroll = QScrollArea()
+        compare_scroll.setWidgetResizable(True)
+        compare_scroll.setFrameShape(QFrame.NoFrame)
+        compare_scroll.setWidget(self.compare_panel)
+        self.tabs.addTab(compare_scroll, "Compare Runs")
         # The "Repeated Patterns" tab is intentionally not shown; the backing
         # widget is still built so the populate/reset logic keeps working.
         self._build_patterns_tab()
@@ -2359,7 +2515,7 @@ class MainWindow(QMainWindow):
         agent_scroll.setFrameShape(QFrame.NoFrame)
         agent_scroll.setWidget(self.agent_panel)
         self._agent_tab = agent_scroll
-        self.tabs.addTab(agent_scroll, "AI Debug Agent")
+        self.tabs.addTab(agent_scroll, "Agent Smith")
 
         self.visualizer_panel = VisualizerPanel()
         self.visualizer_panel.config_changed.connect(self._save_settings)
@@ -2376,6 +2532,8 @@ class MainWindow(QMainWindow):
             self.visualizer_panel.set_analysis_faults)
         self.triage_panel.signal_inspect_requested.connect(
             self._show_signal_in_visualizer)
+        self.compare_panel.signal_inspect_requested.connect(
+            self._show_signal_in_visualizer)
         self.agent_panel.set_tessent_provider(self.visualizer_panel.agent_target)
         self.agent_panel.open_visualizer_requested.connect(
             lambda: self.tabs.setCurrentWidget(vis_scroll))
@@ -2389,6 +2547,8 @@ class MainWindow(QMainWindow):
         self.agent_panel.auto_auth_finished.connect(self._on_auto_auth)
         self.agent_panel.reopen_in_cthai_requested.connect(
             self.on_reopen_in_cthai)
+        self.agent_panel.back_to_compare_requested.connect(
+            lambda: self._switch_to_tab("Compare Runs"))
         self.visualizer_panel.launched.connect(
             lambda: self._gs_mark("visualizer"))
         self._advanced_tabs = [self._logs_tab, self.skills_panel,
@@ -2612,6 +2772,7 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.edit_action)
         edit_menu.addAction(self.compare_action)
+        edit_menu.addAction(self.compare_runs_action)
         edit_menu.addAction(self.tool_reports_action)
         edit_menu.addAction(self.clear_action)
         edit_menu.addSeparator()
@@ -2658,8 +2819,9 @@ class MainWindow(QMainWindow):
 
         goto = view_menu.addMenu("Go to Tab")
         for n, title in enumerate(("Summary", "Triage & Fix Plan",
-                                   "Coverage Loss Table", "AI Debug Agent",
-                                   "Tessent Visualizer"), start=1):
+                                   "Coverage Loss Table", "Agent Smith",
+                                   "Tessent Visualizer", "Compare Runs"),
+                                  start=1):
             self._action(title.replace("&", "&&"),
                          partial(self._switch_to_tab, title), f"tab{n}", goto)
 
@@ -3201,6 +3363,7 @@ class MainWindow(QMainWindow):
         if report.skill_results:
             self.skills_panel.show_results(report.skill_results)
         self.agent_panel.set_report(report, self._skill_manager)
+        self.compare_panel.refresh_current()
         # Restore a saved agent investigation (or clear stale agent output).
         self.agent_panel.import_investigation(getattr(report, "investigation",
                                                       None))
@@ -3453,7 +3616,7 @@ class MainWindow(QMainWindow):
             return
         fault_object = id_item.text()
         menu = QMenu(self)
-        ask_act = menu.addAction("Ask AI agent about this fault")
+        ask_act = menu.addAction("Ask Agent Smith about this fault")
         inspect_act = menu.addAction("Inspect in Tessent Visualizer")
         show_act = menu.addAction("Open signal in Tessent Visualizer")
         rows = {idx.row() for idx in self.table.selectionModel().selectedRows()}
@@ -3465,7 +3628,7 @@ class MainWindow(QMainWindow):
             exclude_act = menu.addAction(label)
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen == ask_act:
-            self._switch_to_tab("AI Debug Agent")
+            self._switch_to_tab("Agent Smith")
             self.agent_panel.ask_about_fault(fault_object)
         elif chosen == inspect_act:
             self._inspect_fault_in_visualizer(item.row(), fault_object)
@@ -3673,7 +3836,7 @@ class MainWindow(QMainWindow):
             "<p style='margin:10px 0 0;'><b>Next:</b> "
             "<a href='tab:triage'>Open Triage &amp; Fix Plan</a> &nbsp;·&nbsp; "
             "<a href='tab:table'>Browse every fault</a> &nbsp;·&nbsp; "
-            "<a href='tab:agent'>Ask the AI agent</a> &nbsp;·&nbsp; "
+            "<a href='tab:agent'>Ask Agent Smith</a> &nbsp;·&nbsp; "
             "<a href='browser'>Full report in the browser</a>"
             "<br><span style='color:#666;'>The complete report follows "
             "below.</span></p>")
@@ -3981,6 +4144,7 @@ class MainWindow(QMainWindow):
         self.details.clear_details()
         self.skills_panel.clear_results()
         self.agent_panel.clear()
+        self.compare_panel.refresh_current()
         self._set_export_enabled(False)
         self._set_has_report(False)
         self.tour_bar.stop()
@@ -4002,6 +4166,7 @@ class MainWindow(QMainWindow):
         s.update_skills(self._skill_manager.to_config())
         s.agent = self.agent_panel.export_settings()
         s.visualizer = self.visualizer_panel.export_settings()
+        s.compare_runs = self.compare_panel.export_settings()
         self._sync_visualizer_config()
         s.custom_skills_dir = self.custom_skills_panel.custom_dir()
         s.auto_save_report = self.autosave_check.isChecked()
@@ -4021,6 +4186,7 @@ class MainWindow(QMainWindow):
         # chat turn). Qt aborts the process if one is still running when it is
         # destroyed, so drain them before the window goes away.
         self.agent_panel.shutdown()
+        self.compare_panel.shutdown()
         super().closeEvent(event)
 
     def _set_export_enabled(self, enabled: bool) -> None:
@@ -4204,104 +4370,76 @@ class MainWindow(QMainWindow):
         return True
 
     def on_compare_report(self) -> None:
+        """Compare the current analysis (B) with a saved report (A)."""
         if not self._report:
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Load baseline report to compare (JSON)",
+            self, "Load the baseline report (run A) to compare with",
             self._default_path("atpg_report.json"),
             "ATPG report (*.json);;All files (*)")
         if not path:
             return
-        try:
-            baseline = load_report(path)
-        except (OSError, ValueError) as exc:
-            self._error(f"Could not load baseline report:\n{exc}")
+        self.compare_with_saved_report(path)
+
+    def compare_with_saved_report(self, path: str, sync: bool = False) -> bool:
+        """Fill the Compare Runs tab with A = *path*, B = current; compare."""
+        panel = self.compare_panel
+        panel.side_a.set_spec({"source": "report", "report": path,
+                               "label": os.path.basename(path)})
+        panel.side_b.set_spec({"source": "current", "label": ""})
+        self._switch_to_tab("Compare Runs")
+        return panel.run_sync() if sync else panel.on_compare()
+
+    def _current_for_compare(self):
+        report = getattr(self, "_report", None)
+        if report is None:
+            return "", None
+        sources = getattr(report, "sources", None) or {}
+        label = sources.get("design") or os.path.basename(
+            sources.get("netlist") or "") or "current analysis"
+        return label, report
+
+    def _comparison_answer(self) -> str:
+        """The agent's answer, when it is about the comparison on screen."""
+        comp = self.compare_panel.comparison()
+        if comp is None or getattr(self._report, "comparison", None) is not comp:
+            return ""
+        return self.agent_panel._last_response or ""
+
+    def explain_comparison(self, comp, report_a, report_b, b_source: str
+                           ) -> None:
+        """Open run B in the main tabs and hand the comparison to the agent."""
+        if self.agent_panel.is_busy():
+            self.notify("Agent Smith is busy; try again when it finishes.",
+                        "warn")
             return
-        label = os.path.basename(path)
-        compare = investigate.serialize_report_for_compare(
-            baseline.fault_results, baseline.summary, baseline.constraints,
-            label=label)
-        current = [investigate.serialize_fault_result(fr)
-                   for fr in self._report.fault_results]
-        summ = regression.summary(
-            compare["faults"], current, compare.get("summary"),
-            {"class_counts": dict(self._report.summary.class_counts)},
-            label=label)
-        c = summ["counts"]
-        self.agent_panel.set_compare(compare)
-        from ..analysis.fix_history import evaluate_fix_outcomes
-        outcomes = evaluate_fix_outcomes(baseline, self._report)
-        self._show_compare_dialog(label, c, outcomes)
-        self._switch_to_tab("AI Debug Agent")
+        gaps = self.agent_panel.blocking_gaps()
+        if gaps:
+            missing = "; ".join(f"{label}: {detail}" for label, detail in gaps)
+            text = (f"Agent Smith is not ready ({missing}). Fix it on the "
+                    "Agent Smith tab, then press “Ask Agent Smith” again.")
+            self.compare_panel.show_message(text, error=True)
+            self.notify(text, "warn", action="Open agent settings",
+                        callback=self._open_agent_settings, msec=10000)
+            return
+        if report_b is not self._report:
+            self._reset_partitions()
+            self._clear_undo()
+            self._base_report = report_b
+            self._apply_report(report_b)
+            self._after_new_report()
+        report_b.comparison = comp
+        self.agent_panel.set_compare(
+            investigate.serialize_comparison(comp, report_a))
+        self._switch_to_tab("Agent Smith")
+        self.agent_panel.start_comparison_run(comp.a_label, comp.b_label)
         self.statusBar().showMessage(
-            f"Compared against {label}: +{c['regressed']} regressed, "
-            f"-{c['fixed']} fixed, {c['changed']} changed.")
+            f"Agent Smith is explaining A ({comp.a_label}) → B "
+            f"({comp.b_label}); run B is open in the main tabs.")
 
-    def _show_compare_dialog(self, label: str, counts: dict,
-                             outcomes: list) -> None:
-        """Regression counts plus, per baseline fix, what the re-run measured."""
-        from ..analysis import fix_history
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Regression vs baseline")
-        v = QVBoxLayout(dlg)
-        v.addWidget(QLabel(
-            f"<b>Baseline:</b> {_html_escape(label)}<br>"
-            f"Coverage-loss: {counts['baseline_loss']:,} \u2192 "
-            f"{counts['current_loss']:,} (net {counts['net_delta']:+,})<br>"
-            f"Regressed (new loss): {counts['regressed']:,} \u00b7 "
-            f"Fixed: {counts['fixed']:,} \u00b7 Changed: {counts['changed']:,}"
-            "<br><i>The AI agent can now answer \u201cwhat changed vs the "
-            "baseline?\u201d with its regression tools.</i>"))
-        v.addWidget(QLabel(
-            "<b>Did the fixes work?</b> For each fix the baseline proposed, "
-            "how its category changed. Tick the fixes you actually applied "
-            "and save: future plans rank fixes by these measured outcomes."))
-        table = QTableWidget(len(outcomes), 7)
-        table.setHorizontalHeaderLabels(
-            ["Applied?", "Category", "Fix", "Before", "After",
-             "Left the loss", "Moved to another category"])
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
-        for row, o in enumerate(outcomes):
-            check = QTableWidgetItem("")
-            check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-            check.setCheckState(Qt.Unchecked)
-            table.setItem(row, 0, check)
-            for col, value in enumerate(
-                    [o.subclass, o.title, f"{o.before:,}", f"{o.after:,}",
-                     f"{o.recovered:,} ({o.recovered_share:.0%})",
-                     f"{o.moved:,}"], start=1):
-                table.setItem(row, col, QTableWidgetItem(value))
-        table.resizeColumnsToContents()
-        v.addWidget(table, 1)
-        self._compare_outcomes = (outcomes, table)
-        buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        save_btn = buttons.addButton("Save ticked outcomes to fix history",
-                                     QDialogButtonBox.ActionRole)
-        save_btn.setEnabled(bool(outcomes))
-        note = QLabel("")
-        v.addWidget(note)
-
-        def _save() -> None:
-            n = self.save_fix_outcomes()
-            note.setText(f"Saved {n} outcome(s) to "
-                         f"{fix_history.history_path()}." if n else
-                         "Tick at least one fix you applied.")
-        save_btn.clicked.connect(_save)
-        buttons.rejected.connect(dlg.reject)
-        v.addWidget(buttons)
-        dlg.resize(900, 460)
-        dlg.exec()
-
-    def save_fix_outcomes(self) -> int:
-        """Record the ticked rows of the last comparison in the fix history."""
-        from ..analysis import fix_history
-        outcomes, table = getattr(self, "_compare_outcomes", ([], None))
-        if table is None:
-            return 0
-        chosen = [o for row, o in enumerate(outcomes)
-                  if table.item(row, 0).checkState() == Qt.Checked]
-        design = (getattr(self._report, "sources", None) or {}).get("design", "")
-        return fix_history.record_outcomes(chosen, design=design or "")
+    def _open_agent_settings(self) -> None:
+        self._switch_to_tab("Agent Smith")
+        self.agent_panel.set_connection_collapsed(False)
 
     def on_add_tool_reports(self) -> None:
         """Fold Tessent's own reports into the current results."""
@@ -4387,7 +4525,7 @@ class MainWindow(QMainWindow):
         return started
 
     def _open_auth_tab(self) -> None:
-        self._switch_to_tab("AI Debug Agent")
+        self._switch_to_tab("Agent Smith")
         self.agent_panel.tabs.setCurrentIndex(self.agent_panel.tabs.count() - 1)
 
     def _on_auto_auth(self, ok: bool, message: str) -> None:
@@ -4436,7 +4574,7 @@ class MainWindow(QMainWindow):
 
         self.report_chip = _chip("The loaded report \u2014 click for the "
                                  "Summary", lambda: self._switch_to_tab("Summary"))
-        self.agent_chip = _chip("", lambda: self._switch_to_tab("AI Debug Agent"))
+        self.agent_chip = _chip("", lambda: self._switch_to_tab("Agent Smith"))
         self.vis_chip = _chip("", lambda: self._switch_to_tab("Tessent Visualizer"))
         self.theme_btn = _chip("Switch between the Light and Dark theme "
                                "(Ctrl+K, Ctrl+T)", self.toggle_theme)
@@ -4476,7 +4614,7 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001 - a status hint must never break the UI
             ready, text, tip = False, "Agent", ""
         self.agent_chip.setText(("\u2713 " if ready else "\u25cb ") + text)
-        self.agent_chip.setToolTip(tip + "\n\nClick to open the AI Debug Agent tab.")
+        self.agent_chip.setToolTip(tip + "\n\nClick to open the Agent Smith tab.")
         live = self.visualizer_panel.has_live_session()
         self.vis_chip.setText("\u25cf Visualizer: live" if live
                               else "\u25cb Visualizer: not open")
@@ -4684,7 +4822,7 @@ class MainWindow(QMainWindow):
         elif step == "triage":
             self._switch_to_tab("Triage & Fix Plan")
         elif step == "agent":
-            self._switch_to_tab("AI Debug Agent")
+            self._switch_to_tab("Agent Smith")
         elif step == "visualizer":
             self._switch_to_tab("Tessent Visualizer")
 
@@ -5133,7 +5271,9 @@ class MainWindow(QMainWindow):
                         if attached else
                         "could not re-attach to the Tessent session")
         if snap["tab"]:
-            self._switch_to_tab(snap["tab"])
+            # Snapshots from versions before the rename use the old title.
+            self._switch_to_tab({"AI Debug Agent": "Agent Smith"}.get(
+                snap["tab"], snap["tab"]))
 
     def _error(self, message: str) -> None:
         QMessageBox.critical(self, "Error", message)

@@ -367,7 +367,7 @@ def build_collect_script(targets: Dict[str, List[Any]],
     Each analyze_fault is wrapped in ``catch`` so one unknown path does not
     stop the rest; the tool's own output still reaches the transcript.
     """
-    lines = ["# Collected by the ATPG Coverage Debug Agent. Read-only."]
+    lines = ["# Collected by Agent Smith. Read-only."]
     if statistics:
         lines.append("report_statistics -detailed_analysis")
     for subclass, picks in targets.items():

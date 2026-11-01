@@ -713,7 +713,7 @@ def test_triage_tab_shows_the_agents_edits(qapp):
     assert "do the what-if first" in tp.fix_detail.toPlainText()
     tp.fix_list.setCurrentRow(1)
     detail = tp.fix_detail.toPlainText()
-    assert "Proposed by the AI agent" in detail and "cheaper" in detail
+    assert "Proposed by Agent Smith" in detail and "cheaper" in detail
     tp.fix_list.setCurrentRow(tp.fix_list.count() - 1)
     assert "Superseded" in tp.fix_detail.toPlainText()
 

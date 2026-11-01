@@ -1347,7 +1347,7 @@ def _section_fix_plan(report: AnalysisReport) -> str:
     if agent_edits:
         parts.append(_callout(
             "warn",
-            f"<b>The AI agent contributed to this plan</b> ({agent_edits} "
+            f"<b>Agent Smith contributed to this plan</b> ({agent_edits} "
             "entr(y/ies) added, amended or replaced). Its entries are marked "
             "<i>[agent]</i>; a superseded offline entry is kept at the end "
             "for reference. Verify agent proposals before acting on them."))
@@ -1359,7 +1359,7 @@ def _section_fix_plan(report: AnalysisReport) -> str:
                       f"(superseded by #{rec.superseded_by})</span>")
         elif rec.origin == "agent":
             status = (" <span style='color:#0a4d8c; font-weight:normal;'>"
-                      "(AI agent proposal"
+                      "(Agent Smith proposal"
                       + (f", replaces #{rec.supersedes}" if rec.supersedes
                          else "") + ")</span>")
         detail = [
@@ -1664,7 +1664,7 @@ def _agent_review_html(report: AnalysisReport) -> str:
     return (
         "<h3>9.2 Agent review &mdash; structured findings</h3>"
         + _callout("info",
-                   f"The AI agent recorded {len(findings)} finding(s) while "
+                   f"Agent Smith recorded {len(findings)} finding(s) while "
                    "reviewing this analysis. The offline value is shown "
                    "beside the agent's; neither replaces the other. A "
                    "<i>correction</i> is the agent's reading, supported by "
@@ -1705,7 +1705,7 @@ def _footer() -> str:
         '<hr class="divider" style="margin-top:30px;"/>'
         '<p style="font-size:8pt; color:#888; text-align:center;">'
         f"Report generated {datetime.now().strftime('%B %d, %Y %H:%M')} "
-        "&nbsp;|&nbsp; ATPG Coverage-Loss Debug Agent + dft-atpg-debug skill</p>"
+        "&nbsp;|&nbsp; Agent Smith + dft-atpg-debug skill</p>"
         '<p class="no-print" style="margin-top:14px; padding:10px; '
         'background:#fffbdd; border:1px solid #f0d060; font-size:9.5pt;">'
         "<b>To save as PDF:</b> use <b>Open Report in Browser</b>, then "

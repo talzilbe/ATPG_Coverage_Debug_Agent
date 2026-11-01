@@ -249,7 +249,7 @@ def test_new_window_restores_the_work_and_tells_the_old_one(
         report.summary.coverage_loss_count
     assert window._base_report is not window._report
     assert window.agent_panel._chat_turns[0][1] == "why?"
-    assert window.tabs.tabText(window.tabs.currentIndex()) == "AI Debug Agent"
+    assert window.tabs.tabText(window.tabs.currentIndex()) == "Agent Smith"
 
 
 def test_new_window_that_cannot_load_reports_it_and_closes(window, tmp_path):

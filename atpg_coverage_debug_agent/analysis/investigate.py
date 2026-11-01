@@ -1957,6 +1957,44 @@ TOOL_SPECS: Dict[str, Dict[str, Any]] = {
                        "description": "rows to skip, for paging"},
         },
     },
+    "compare_runs": {
+        "description": (
+            "Two-run comparison from the Compare Runs tab: A = baseline, B = "
+            "new (every other tool answers about B). view=overview: coverage "
+            "A/B/delta, faults that moved by cause, warnings. categories: "
+            "per-subclass A/B/delta with the main cause. moves: the faults "
+            "that moved, filtered by direction (worse|better|reclassified), "
+            "cause, subclass, path; paged. fault: one fault's A and B status "
+            "and B's detail (path). constraints: added/removed/changed "
+            "directives with the moved faults each reaches. netlist: netlist "
+            "summary diff. hotspots: hierarchy areas whose loss changed most. "
+            "gap_plan: steps to close the gap per cause. renames: hierarchy "
+            "renames applied to A's paths."),
+        "params": {
+            "view": {"type": "str", "default": "overview",
+                     "description": ("overview | categories | moves | fault "
+                                     "| constraints | netlist | hotspots | "
+                                     "gap_plan | renames")},
+            "direction": {"type": "str", "default": "",
+                          "description": ("moves: worse | better | "
+                                          "reclassified; empty for all")},
+            "cause": {"type": "str", "default": "",
+                      "description": ("moves: fault_list_scope | "
+                                      "constraint_change | unmapped | "
+                                      "constant_driver | scan_change | "
+                                      "atpg_effort | structural | "
+                                      "unexplained")},
+            "subclass": {"type": "str", "default": "",
+                         "description": "moves: A or B class, e.g. AU.PC"},
+            "path": {"type": "str", "default": "",
+                     "description": ("moves: path substring; fault: the "
+                                     "fault path")},
+            "limit": {"type": "int", "default": 50,
+                      "description": "max rows in this page"},
+            "offset": {"type": "int", "default": 0,
+                       "description": "rows to skip, for paging"},
+        },
+    },
     "coverage_triage": {
         "description": (
             "Break the fault list down by Tessent fault class and dotted "
@@ -2302,6 +2340,87 @@ def serialize_report_for_compare(fault_results: Any, summary: Any,
     }
 
 
+def serialize_comparison(comparison: Any, baseline: Any) -> Dict[str, Any]:
+    """The 'compare' payload for a run comparison: the baseline (A) report
+    for the regression tool plus the full comparison for ``compare_runs``."""
+    payload = serialize_report_for_compare(
+        baseline.fault_results, baseline.summary,
+        getattr(baseline, "constraints", None), label=comparison.a_label)
+    payload["comparison"] = comparison.as_dict()
+    return payload
+
+
+def compare_runs_tool(compare: Optional[Dict[str, Any]], args: Dict[str, Any],
+                      fault_results: Any = None) -> Dict[str, Any]:
+    """Answer one ``compare_runs`` query from the comparison payload."""
+    comp = (compare or {}).get("comparison")
+    if not comp:
+        return _error("No run comparison loaded.",
+                      "Ask the user to compare two runs on the Compare Runs "
+                      "tab and press 'Ask Agent Smith'.")
+    view = str(args.get("view", "overview") or "overview").strip().lower()
+    limit = int(args.get("limit", 50) or 50)
+    offset = int(args.get("offset", 0) or 0)
+    if view == "overview":
+        return {"view": view, "a_label": comp["a_label"],
+                "b_label": comp["b_label"], "sides": comp["sides"],
+                "metrics": {k: v for k, v in comp["metrics"].items()
+                            if k != "formulas"},
+                "roles": comp["roles"], "counts": comp["counts"],
+                "bridge": comp["bridge"], "headlines": comp["headlines"],
+                "warnings": comp["warnings"],
+                "transitions": comp["transitions"]}
+    if view == "categories":
+        page, meta = _page(comp["categories"], offset, limit)
+        return {"view": view, "total": len(comp["categories"]), **meta,
+                "categories": page}
+    if view in ("moves", "fault"):
+        from .run_compare import filter_moves
+        path = str(args.get("path", "") or "").strip()
+        if view == "fault":
+            from ..parser.fault_parser import normalize_object
+            if not path:
+                return _error("view=fault needs a path.")
+            norm = normalize_object(path)
+            rows = [m for m in comp["moves"]
+                    if norm in (m["path"], m.get("a_path", ""))]
+            detail = get_fault_detail(fault_results, fault=path,
+                                      max_matches=2) if fault_results else {}
+            return {"view": view, "path": path, "moves": rows,
+                    "moved": bool(rows),
+                    "note": ("" if rows else "This fault did not move: it "
+                             "has the same status and class in both runs, "
+                             "or it is not coverage loss in either."),
+                    "b_detail": detail}
+        rows = filter_moves(comp["moves"],
+                            direction=str(args.get("direction", "") or ""),
+                            cause=str(args.get("cause", "") or ""),
+                            subclass=str(args.get("subclass", "") or ""),
+                            path=path)
+        page, meta = _page(rows, offset, limit)
+        return {"view": view, "total": len(rows),
+                "moves_total": comp["moves_total"], **meta, "moves": page}
+    if view == "constraints":
+        cons = comp["constraints"]
+        page, meta = _page(cons.get("rows", []), offset, limit)
+        return {"view": view, **{k: v for k, v in cons.items()
+                                 if k != "rows"},
+                "total": len(cons.get("rows", [])), **meta, "rows": page}
+    if view == "netlist":
+        return {"view": view, **comp["netlist"]}
+    if view == "hotspots":
+        return {"view": view, "hotspots": comp["hotspots"]}
+    if view == "gap_plan":
+        return {"view": view, "gap_plan": comp["gap_plan"],
+                "fix_outcomes": comp.get("fix_outcomes", [])}
+    if view == "renames":
+        return {"view": view, "applied": comp["renames"],
+                "detected": comp["detected_renames"]}
+    return _error(f"Unknown compare_runs view '{view}'.",
+                  "Use overview, categories, moves, fault, constraints, "
+                  "netlist, hotspots, gap_plan or renames.")
+
+
 def run_tool(name: str, args: Dict[str, Any], *, fault_results: Any,
              constraints: Any, netlist: Any,
              adjacency: Optional[Dict[str, List[str]]] = None,
@@ -2465,6 +2584,8 @@ def run_tool(name: str, args: Dict[str, Any], *, fault_results: Any,
             return trace_path_adjacency(adjacency, frm, to, depth)
         return trace_path(netlist, from_instance=frm, to_instance=to,
                           max_depth=depth)
+    if name == "compare_runs":
+        return compare_runs_tool(compare, args, fault_results=fault_results)
     if name == "regression":
         mode = str(args.get("mode", "summary") or "summary").strip().lower()
         if mode not in ("summary", "regressed", "fixed", "changed"):

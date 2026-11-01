@@ -1,4 +1,4 @@
-# ATPG Coverage Debug Agent
+# Agent Smith — ATPG Coverage Debug Agent
 
 A local Python application that helps a hardware/DFT engineer understand **where
 ATPG test coverage is lost** and **why**, starting from three artefacts:
@@ -10,7 +10,7 @@ ATPG test coverage is lost** and **why**, starting from three artefacts:
 It correlates undetected faults back to netlist objects, ranks the categories
 worth debugging, names what is blocking them, and proposes concrete fixes with
 runnable commands &mdash; surfaced through a **GUI**, a **CLI**,
-**Markdown/CSV/HTML reports**, and an **AI agent** that investigates through the
+**Markdown/CSV/HTML reports**, and **Agent Smith**, an AI agent that investigates through the
 same deterministic tools.
 
 > **Important:** This is a *structural* analyzer, not a logic simulator or a
@@ -51,7 +51,7 @@ same deterministic tools.
   re-run.
 - **Per-category fault dumps** &mdash; each category selected for
   investigation gets its own CSV and JSON holding *every* fault in it, so a
-  bucket can be debugged, loaded into pandas, or read by the AI agent without
+  bucket can be debugged, loaded into pandas, or read by Agent Smith without
   re-deriving which faults belong to it.
 
 **Core analysis**
@@ -76,7 +76,7 @@ same deterministic tools.
   tab, sortable/filterable fault table, per-fault details, multi-partition
   queueing, report waivers, and save/load/compare of sessions.
 - CLI with console triage and fix plan, plus Markdown / CSV / HTML export.
-- An **AI Debug Agent** that investigates through deterministic tools, over a
+- **Agent Smith**, an AI agent that investigates through deterministic tools, over a
   local MCP server or an OpenAI-compatible endpoint.
 - One-click **Tessent Visualizer launch**: opens the vendor viewer on the same
   design, so a structural conclusion can be confirmed in the tool that owns
@@ -306,9 +306,9 @@ and are labelled as such.
 - **PySide6** (installed from `requirements.txt`) — required for the GUI.
 - Optional: **networkx** (faster connectivity graph) and **pandas**
   (CSV/table convenience). Both degrade gracefully if absent.
-- Optional, **only** for the AI Debug Agent's *GitHub Copilot CLI* backend:
+- Optional, **only** for Agent Smith's *GitHub Copilot CLI* backend:
   **Node.js 18+ / npm** (or a prebuilt `copilot` binary). See
-  [Installing the GitHub Copilot CLI](#installing-the-github-copilot-cli-for-the-ai-debug-agent).
+  [Installing the GitHub Copilot CLI](#installing-the-github-copilot-cli-for-agent-smith).
 
 ### Set up the Python environment
 
@@ -374,6 +374,22 @@ Then:
 The in-app **Help** (`?` in the menu) documents every tab and explains how each
 conclusion is reached.
 
+### Comparing two runs
+
+The **Compare Runs** tab (`Ctrl+6`) compares run **A** (baseline) with run
+**B** (new); each can be a set of files to analyse (netlist, fault list,
+constraints), a saved report, or the analysis open in the main window. It
+shows coverage A → B, every fault that became or stopped being coverage loss
+with its cause (fault-list scope, constraint change, constant driver, scan,
+ATPG effort, netlist change, or "no input difference found"), the constraint
+and netlist differences, the hierarchy hotspots that moved and a gap plan.
+Renamed or wrapped hierarchy (`top/core` → `top/core_wrap/core`) is detected
+and can be switched off or edited. **Ask Agent Smith** starts the agent
+on the comparison straight away (no need to run it first; follow-up chat
+works as usual, tool `compare_runs`), and **Export** writes it as
+HTML or Markdown. The tab walks through four numbered steps; Help section 8
+has the full walkthrough.
+
 ### Updates
 
 The GUI checks `origin/main` on GitHub at start-up and every 30 minutes. When a
@@ -394,9 +410,9 @@ announced.
 
 ---
 
-## Using the AI Debug Agent
+## Using Agent Smith
 
-The GUI includes an **AI Debug Agent** tab that turns the structural report into
+The GUI includes an **Agent Smith** tab that turns the structural report into
 a natural-language, evidence-driven diagnosis and lets you **chat** about it.
 Two backends are supported:
 
@@ -405,7 +421,7 @@ Two backends are supported:
 - **OpenAI-compatible HTTP endpoint** — e.g. an internal LLM gateway
   (`base URL` + `model` + optional API key).
 
-### Installing the GitHub Copilot CLI (for the AI Debug Agent)
+### Installing the GitHub Copilot CLI (for Agent Smith)
 
 The Copilot CLI is a large binary and is **not** committed to the repo
 (git-ignored). You only need it if you want the default **GitHub Copilot CLI**
@@ -436,10 +452,10 @@ export COPILOT_HOME=/path/with/space/copilot-home     # bash / zsh
 setenv COPILOT_HOME /path/with/space/copilot-home     # tcsh / csh
 ```
 
-Then point the GUI at it: **AI Debug Agent → Backend = *GitHub Copilot CLI*** →
+Then point the GUI at it: **Agent Smith → Backend = *GitHub Copilot CLI*** →
 set the **Copilot CLI** field to your `copilot` executable via **Browse…**
 (or leave it if `copilot` is already on your PATH), and authenticate once on the
-**Authentication** tab (see [Using the AI Debug Agent](#using-the-ai-debug-agent)).
+**Authentication** tab (see [Using Agent Smith](#using-agent-smith)).
 
 > **Authentication needs a Copilot-enabled GitHub account.** Use the
 > **Authentication** tab's device-code sign-in, or paste a **fine-grained PAT**
@@ -449,7 +465,7 @@ set the **Copilot CLI** field to your `copilot` executable via **Browse…**
 ### Steps
 
 1. Run an analysis first (see **Running the GUI**) so a report exists.
-2. Open the **AI Debug Agent** tab → set **Backend** to *GitHub Copilot CLI*.
+2. Open the **Agent Smith** tab → set **Backend** to *GitHub Copilot CLI*.
 3. Set the **Copilot CLI** path to your `copilot` executable (use **Browse…**).
    Optionally pick a **CLI model** (`auto` is fine; the list is editable).
 4. Open the **Authentication** tab and sign in once (only for the CLI backend):
@@ -459,7 +475,7 @@ set the **Copilot CLI** field to your `copilot` executable via **Browse…**
    - paste a **fine-grained PAT** (with the *Copilot Requests* permission) into
      **Option A**. Classic `ghp_` tokens are not supported.
    - Click **Check authentication** to confirm.
-5. Tick **Agentic mode** and click **Run AI Debug Agent**. The analysis skills
+5. Tick **Agentic mode** and click **Run Agent Smith**. The analysis skills
    run and the agent produces its A–F diagnosis. (Untick it for a single-shot
    run, or use **Build Prompt Only** to copy the prompt into your own chat.)
 6. Use the **Follow-up Chat** box to ask questions about the diagnosis — the
@@ -572,7 +588,7 @@ The CSV always holds every fault in the category. The JSON is capped at 5000
 faults &mdash; one constant driver can hold far more &mdash; and says so,
 pointing at its CSV for the remainder. The same folder is produced by
 **Export category faults&hellip;** on the GUI's *Triage &amp; Fix Plan* tab,
-and by **Save Report**, so a saved session is self-contained. The AI agent can
+and by **Save Report**, so a saved session is self-contained. Agent Smith can
 read a category in-band with the `list_category_faults` tool instead of
 opening files.
 
@@ -730,7 +746,7 @@ atpg_coverage_debug_agent/
   gui/
     main_window.py     # PySide6 main window
     triage_panel.py    # Triage & Fix Plan tab
-    agent_panel.py     # AI Debug Agent tab
+    agent_panel.py     # Agent Smith tab
     visualizer_panel.py # Tessent Visualizer tab
     workers.py         # QThread analysis worker
     details_panel.py   # per-fault evidence panel

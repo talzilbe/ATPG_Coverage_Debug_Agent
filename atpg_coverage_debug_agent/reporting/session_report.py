@@ -193,6 +193,9 @@ def report_to_dict(report: AnalysisReport) -> Dict[str, Any]:
         # reloaded session still shows the measured-vs-computed comparison.
         "tool_evidence": (report.tool_evidence.as_dict()
                           if getattr(report, "tool_evidence", None) else None),
+        "netlist_digest": (report.netlist_digest.as_dict()
+                           if getattr(report, "netlist_digest", None)
+                           else None),
     }
 
 
@@ -360,6 +363,8 @@ def dict_to_report(data: Dict[str, Any]) -> AnalysisReport:
         )
     report.constraint_diagnostics = data.get("constraint_diagnostics")
     report.analysis_config = data.get("analysis_config")
+    from ..analysis.netlist_digest import NetlistDigest
+    report.netlist_digest = NetlistDigest.from_dict(data.get("netlist_digest"))
 
     stats_payload = data.get("statistics")
     if stats_payload:

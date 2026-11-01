@@ -95,7 +95,7 @@ Describe the coverage-debug situations where this guidance applies
 - Step 3: how to confirm the root cause.
 
 This content is surfaced as a finding in the Skills tab and is also included
-in the AI Debug Agent prompt.
+in the Agent Smith prompt.
 '''
 
 

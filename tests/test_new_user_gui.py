@@ -101,7 +101,7 @@ def test_the_tour_walks_the_tabs_and_is_remembered(window, demo_report):
     assert bar.isVisibleTo(window) and bar.step == 0
     for _ in range(len(mw.TOUR_STEPS) - 1):
         bar.next_btn.click()
-    assert window.tabs.tabText(window.tabs.currentIndex()) == "AI Debug Agent"
+    assert window.tabs.tabText(window.tabs.currentIndex()) == "Agent Smith"
     assert bar.next_btn.text() == "Finish"
     bar.next_btn.click()
     assert not bar.isVisibleTo(window)

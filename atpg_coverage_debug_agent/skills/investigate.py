@@ -282,6 +282,22 @@ class RegressionSkill(_InvestigativeSkill):
 
 
 @register
+class CompareRunsSkill(_InvestigativeSkill):
+    skill_id = "compare_runs"
+    tool_name = "compare_runs"
+    display_name = "Compare Runs A vs B (query)"
+    description = investigate.TOOL_SPECS["compare_runs"]["description"]
+
+    def _summarize(self, data: Dict[str, Any]) -> str:
+        counts = data.get("counts")
+        if counts:
+            return (f"compare_runs: {counts.get('worse', 0)} became loss, "
+                    f"{counts.get('better', 0)} recovered, "
+                    f"{counts.get('reclassified', 0)} reclassified.")
+        return f"compare_runs {data.get('view', '')}: done."
+
+
+@register
 class SkillFindingsSkill(_InvestigativeSkill):
     skill_id = "skill_findings"
     tool_name = "skill_findings"

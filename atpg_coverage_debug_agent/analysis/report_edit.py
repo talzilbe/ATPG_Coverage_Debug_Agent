@@ -96,6 +96,7 @@ def apply_exclusions(report: AnalysisReport,
     edited.adjacency = getattr(report, "adjacency", None)
     edited.sources = getattr(report, "sources", None)
     edited.investigation = getattr(report, "investigation", None)
+    edited.netlist_digest = getattr(report, "netlist_digest", None)
 
     # Waived faults must also leave the triage, so the fix plan stops
     # recommending work on a category the analyst has written off.

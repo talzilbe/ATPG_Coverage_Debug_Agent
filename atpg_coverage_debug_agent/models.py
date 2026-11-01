@@ -539,3 +539,10 @@ class AnalysisReport:
     #: The ATPG tool's own reports read alongside the inputs, and how they
     #: compare with this analysis (``analysis.tool_evidence.ToolEvidence``).
     tool_evidence: Any = None
+    #: Compact structural summary of the netlist
+    #: (``analysis.netlist_digest.NetlistDigest``), kept so a saved report
+    #: can still take part in a run comparison.
+    netlist_digest: Any = None
+    #: The run comparison this report is the new side (B) of
+    #: (``analysis.run_compare.Comparison``). Not saved with the report.
+    comparison: Any = None

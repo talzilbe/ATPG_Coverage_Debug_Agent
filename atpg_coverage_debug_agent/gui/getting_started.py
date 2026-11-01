@@ -20,7 +20,7 @@ STEPS: List[Tuple[str, str, str]] = [
     ("analyze", "Run \u25b6 Analyze (Ctrl+R) \u2014 or load a saved report",
      "Analyze"),
     ("triage", "Review the Triage & Fix Plan tab", "Open Triage"),
-    ("agent", "Ask the AI Debug Agent for a diagnosis", "Open the agent"),
+    ("agent", "Ask Agent Smith for a diagnosis", "Open Agent Smith"),
     ("visualizer", "Open the design in Tessent Visualizer to confirm a "
                    "finding", "Open Visualizer"),
 ]

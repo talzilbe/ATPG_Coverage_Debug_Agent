@@ -28,7 +28,7 @@ SHORTCUTS: List[Shortcut] = [
     Shortcut("undo", "Ctrl+Z", "Undo the last waiver / exclusion"),
     Shortcut("find", "Ctrl+F",
              "Find: the filter box on the Coverage Loss Table, a find bar on "
-             "the Summary, Triage and AI agent text"),
+             "the Summary, Triage and Agent Smith text"),
     Shortcut("palette", "Ctrl+Shift+P",
              "Command palette: run any command by name; type @ to jump to a "
              "fault"),
@@ -36,8 +36,9 @@ SHORTCUTS: List[Shortcut] = [
     Shortcut("tab1", "Ctrl+1", "Go to Summary"),
     Shortcut("tab2", "Ctrl+2", "Go to Triage & Fix Plan"),
     Shortcut("tab3", "Ctrl+3", "Go to Coverage Loss Table"),
-    Shortcut("tab4", "Ctrl+4", "Go to AI Debug Agent"),
+    Shortcut("tab4", "Ctrl+4", "Go to Agent Smith"),
     Shortcut("tab5", "Ctrl+5", "Go to Tessent Visualizer"),
+    Shortcut("tab6", "Ctrl+6", "Go to Compare Runs"),
     Shortcut("toggle_theme", "Ctrl+K, Ctrl+T",
              "Switch between the Light and Dark theme"),
     Shortcut("zoom_in", "Ctrl+=", "Larger text (Ctrl++ works too)"),

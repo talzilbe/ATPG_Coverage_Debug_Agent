@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -398,6 +399,8 @@ class AgentPanel(QWidget):
     auto_auth_finished = Signal(bool, str)
     #: The user asked to reopen the app inside Cth.ai (free models faster).
     reopen_in_cthai_requested = Signal()
+    #: The user asked to go back to the Compare Runs tab.
+    back_to_compare_requested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -457,6 +460,7 @@ class AgentPanel(QWidget):
         self._bridge_current = None
         self._bridge_running: Optional[str] = None
         self._skip_visualizer_hint: bool = False
+        self._skip_visualizer_once: bool = False
         # Pop-out ("open in window") state: maps a docked panel box to its open
         # dialog + header button, so the same widget can be detached/re-docked.
         self._popouts: dict = {}
@@ -472,6 +476,29 @@ class AgentPanel(QWidget):
 
         agent_tab = QWidget()
         layout = QVBoxLayout(agent_tab)
+
+        # --- Shown while the agent explains a run comparison ---
+        self.compare_banner = QFrame()
+        self.compare_banner.setStyleSheet(
+            "QFrame { background: #fff8e1; border: 1px solid #f0c36d;"
+            " border-radius: 4px; }")
+        banner_row = QHBoxLayout(self.compare_banner)
+        banner_row.setContentsMargins(8, 4, 8, 4)
+        self.compare_banner_label = QLabel("")
+        self.compare_banner_label.setWordWrap(True)
+        self.compare_banner_label.setStyleSheet("border: none;")
+        banner_row.addWidget(self.compare_banner_label, 1)
+        self.back_to_compare_btn = QPushButton("\u2190 Back to Compare Runs")
+        self.back_to_compare_btn.clicked.connect(
+            self.back_to_compare_requested.emit)
+        banner_row.addWidget(self.back_to_compare_btn)
+        self.stop_comparing_btn = QPushButton("Stop comparing")
+        self.stop_comparing_btn.setToolTip(
+            "Detach the comparison: the agent works on run B alone again.")
+        self.stop_comparing_btn.clicked.connect(self.stop_comparing)
+        banner_row.addWidget(self.stop_comparing_btn)
+        self.compare_banner.setVisible(False)
+        layout.addWidget(self.compare_banner)
 
         # --- One-line readiness check: what is missing before Run works ---
         ready_row = QHBoxLayout()
@@ -719,7 +746,7 @@ class AgentPanel(QWidget):
 
         # --- Action buttons ---
         btns = QHBoxLayout()
-        self.run_btn = QPushButton("Run AI Debug Agent")
+        self.run_btn = QPushButton("Run Agent Smith (quick)")
         self.run_btn.clicked.connect(self.on_run)
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setToolTip(
@@ -778,7 +805,7 @@ class AgentPanel(QWidget):
         btns.addStretch(1)
         layout.addLayout(btns)
 
-        self.status_label = QLabel("Run an analysis first, then run the AI agent.")
+        self.status_label = QLabel("Run an analysis first, then run Agent Smith.")
         self.status_label.setStyleSheet("color: #555;")
         layout.addWidget(self.status_label)
 
@@ -952,9 +979,9 @@ class AgentPanel(QWidget):
         self._on_backend_changed()
         self._on_mode_combo_changed()
         self._set_details_visible(False)
-        self.status_label.setText("Run an analysis first, then run the AI agent.")
+        self.status_label.setText("Run an analysis first, then run Agent Smith.")
 
-        self.tabs.addTab(agent_tab, "Debug Agent")
+        self.tabs.addTab(agent_tab, "Agent Smith")
         self.tabs.addTab(self._build_auth_tab(), "Authentication")
         self._built = True
         self.refresh_readiness()
@@ -997,7 +1024,7 @@ class AgentPanel(QWidget):
             dlg.close()
             return
         btn = self._popout_btns.get(box)
-        dlg = _PopoutWindow(f"{title} \u2014 ATPG Debug Agent", self)
+        dlg = _PopoutWindow(f"{title} \u2014 Agent Smith", self)
         dlg.add_content(box)
         box.show()
         if btn is not None:
@@ -1050,7 +1077,7 @@ class AgentPanel(QWidget):
             "The GitHub Copilot CLI backend needs GitHub authentication. Use "
             "<b>either</b> option below. A pasted token can be remembered for "
             "the next launch (see the checkbox); the device login stores its "
-            "token in the CLI home shown on the Debug Agent tab.")
+            "token in the CLI home shown on the Agent Smith tab.")
         info.setWordWrap(True)
         v.addWidget(info)
 
@@ -1578,6 +1605,8 @@ class AgentPanel(QWidget):
         self._path_registry = None
         if skill_manager is not None:
             self._skill_manager = skill_manager
+        if getattr(report, "comparison", None) is None:
+            self.compare_banner.setVisible(False)
         self._update_button_state()
         self._update_maxfaults_hint()
         self.refresh_readiness()
@@ -1611,12 +1640,44 @@ class AgentPanel(QWidget):
     def set_compare(self, compare) -> None:
         """Attach (or clear) a baseline report payload for regression tools."""
         self._compare = compare
-        if compare:
+        if not compare:
+            self.compare_banner.setVisible(False)
+        if compare and compare.get("comparison"):
+            comp = compare["comparison"]
+            self.status_label.setText(
+                f"Run comparison loaded: A '{comp.get('a_label')}' vs B "
+                f"'{comp.get('b_label')}'. Press Run and the agent explains "
+                "the difference and how to close the gap.")
+        elif compare:
             label = compare.get("label") or "baseline"
             n = len(compare.get("faults", []) or [])
             self.status_label.setText(
                 f"Regression mode: baseline '{label}' ({n} faults) loaded — "
                 "ask the agent what changed, or run agentic mode.")
+
+    def blocking_gaps(self) -> list:
+        """[(label, detail)] that stop a run, the report itself excepted."""
+        return [(label, detail) for label, state, detail, _a
+                in self.readiness_items()
+                if state == "fail" and label != "Report"]
+
+    def start_comparison_run(self, a_label: str, b_label: str) -> None:
+        """Show the comparison banner and run the agent straight away."""
+        self.compare_banner_label.setText(
+            f"<b>Explaining the comparison:</b> A <i>{html.escape(a_label)}"
+            f"</i> \u2192 B <i>{html.escape(b_label)}</i>. Ask follow-up "
+            "questions in the chat below.")
+        self.compare_banner.setVisible(True)
+        self._skip_visualizer_once = True
+        self.on_run()
+
+    def stop_comparing(self) -> None:
+        """Detach the comparison; the agent works on run B alone again."""
+        if self._report is not None and hasattr(self._report, "comparison"):
+            self._report.comparison = None
+        self.set_compare(None)
+        self.status_label.setText(
+            "Comparison detached: the agent now works on this report alone.")
 
     def refresh_theme(self) -> None:
         """Re-render the answer, the chat and the readiness line."""
@@ -1633,8 +1694,8 @@ class AgentPanel(QWidget):
         gaps = [label for label, state, _d, _a in items
                 if state in ("fail", "unknown")]
         if not gaps:
-            return True, "Agent: ready", tip
-        return False, f"Agent: check {gaps[0].lower()}", tip
+            return True, "Agent Smith: ready", tip
+        return False, f"Agent Smith: check {gaps[0].lower()}", tip
 
     def clear(self) -> None:
         self._report = None
@@ -1648,6 +1709,7 @@ class AgentPanel(QWidget):
         self._chat_stub = False
         self._chat_turns = []
         self._compare = None
+        self.compare_banner.setVisible(False)
         self._session_id = None
         self._chat_messages = []
         self._chat_seed = None
@@ -1661,7 +1723,7 @@ class AgentPanel(QWidget):
         self.findings_changed.emit([])
         self.fix_plan_changed.emit([])
         self._set_chat_enabled(False)
-        self.status_label.setText("Run an analysis first, then run the AI agent.")
+        self.status_label.setText("Run an analysis first, then run Agent Smith.")
         self._update_button_state()
         self.refresh_readiness()
 
@@ -1727,7 +1789,7 @@ class AgentPanel(QWidget):
             self.mode_combo.setCurrentIndex(idx)
             self.mode_combo.blockSignals(False)
         self.run_btn.setText(
-            "Run Agentic Agent" if checked else "Run AI Debug Agent")
+            "Run Agent Smith" if checked else "Run Agent Smith (quick)")
         if checked:
             n = (len(self._skill_manager.enabled_skills())
                  if self._skill_manager else 0)
@@ -1928,7 +1990,9 @@ class AgentPanel(QWidget):
             self.on_build_prompt()
             return
 
-        if self._should_suggest_visualizer():
+        if self._skip_visualizer_once:
+            self._skip_visualizer_once = False
+        elif self._should_suggest_visualizer():
             choice = self._ask_open_visualizer()
             if choice == "open":
                 self.open_visualizer_requested.emit()
@@ -3093,7 +3157,7 @@ class AgentPanel(QWidget):
         else:
             model = self.model_edit.text().strip() or "(unset)"
         lines = [
-            "# ATPG Coverage Debug Agent — conversation",
+            "# Agent Smith — conversation",
             "",
             f"- Saved: {datetime.now().isoformat(timespec='seconds')}",
         ]
@@ -3522,7 +3586,7 @@ class AgentPanel(QWidget):
         exe = self.cli_path_edit.text().strip()
         if not exe or not os.path.isfile(exe):
             self.auth_status_label.setText(
-                "Set a valid Copilot CLI path on the Debug Agent tab first.")
+                "Set a valid Copilot CLI path on the Agent Smith tab first.")
             return None
         return exe
 
@@ -3558,7 +3622,7 @@ class AgentPanel(QWidget):
         if not exe or not os.path.isfile(exe) or not os.access(exe, os.X_OK):
             self.auto_auth_finished.emit(
                 False, "A GitHub token is saved, but the Copilot CLI was not "
-                       "found — set its path on the AI Debug Agent tab.")
+                       "found — set its path on the Agent Smith tab.")
             return False
         self._auth_auto = True
         self.on_check_auth()
@@ -3664,7 +3728,7 @@ class AgentPanel(QWidget):
                 "accept plaintext storage when prompted.")
         elif action == "login":
             msg = ("Signed in successfully — CLI runs should now work. "
-                   "Go back to the Debug Agent tab and re-run."
+                   "Go back to the Agent Smith tab and re-run."
                    if ok else
                    f"Sign-in failed (exit {code}). See the log above.")
             self.auth_status_label.setText(msg)
@@ -3692,7 +3756,7 @@ class AgentPanel(QWidget):
             self._auth_auto = False
             self.refresh_readiness()
             self.auto_auth_finished.emit(
-                ok, "Copilot sign-in confirmed — the AI agent is ready to run."
+                ok, "Copilot sign-in confirmed — Agent Smith is ready to run."
                 if ok else
                 "Copilot sign-in failed with the saved GitHub token "
                 f"(exit {code}). Open the Authentication tab to fix it.")

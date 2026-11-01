@@ -263,6 +263,10 @@ class PathRegistry:
         viewer = getattr(report, "visualizer_config", None) or {}
         if viewer:
             registry.add_all(_viewer_paths(dict(viewer)))
+        comparison = getattr(report, "comparison", None)
+        if comparison is not None:
+            # Comparing runs quotes run A's paths too; A is an input as well.
+            registry.add_all(getattr(comparison, "known_paths", None) or ())
         logger.debug("Path registry built from %d source path(s).",
                      len(registry))
         return registry

@@ -1310,6 +1310,10 @@ def build_user_payload(report: Any, max_faults: int = 200,
             "Observed / Derived / Likely / Unresolved. Do not invent "
             "connectivity that is not present in this evidence."
         )
+    comparison = getattr(report, "comparison", None)
+    if comparison is not None:
+        from .compare_prompt import comparison_lines
+        lines.extend(comparison_lines(comparison, agentic=agentic))
     return "\n".join(lines)
 
 
@@ -2154,7 +2158,8 @@ def is_cli_auth_error(message: str) -> bool:
 
 def _regression_note(compare: Optional[dict]) -> str:
     """Prompt note telling the model a baseline is loaded (regression mode)."""
-    if not compare:
+    if not compare or compare.get("comparison"):
+        # A run comparison carries its own section in the payload.
         return ""
     label = compare.get("label") or "baseline"
     n = len(compare.get("faults", []) or [])

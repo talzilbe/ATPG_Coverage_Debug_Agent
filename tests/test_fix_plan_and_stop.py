@@ -252,14 +252,14 @@ def test_reports_mark_the_agents_contribution(demo_report, plan_kwargs):
     finally:
         demo_report.investigation = None
     assert "Agent&#x27;s practical note" in html or "Agent's practical note" in html
-    assert "AI agent proposal, replaces #2" in html
+    assert "Agent Smith proposal, replaces #2" in html
     assert "superseded by #2" in html
-    assert "The AI agent contributed to this plan" in html
+    assert "Agent Smith contributed to this plan" in html
     assert "[agent] practical note" in md
-    assert "_(AI agent proposal, replaces #2)_" in md
+    assert "_(Agent Smith proposal, replaces #2)_" in md
     assert "_(superseded by #2)_" in md
     clean_html = build_html_report(demo_report)
-    assert "AI agent proposal" not in clean_html
+    assert "Agent Smith proposal" not in clean_html
     assert "superseded" not in clean_html
 
 

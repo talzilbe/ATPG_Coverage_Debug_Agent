@@ -58,7 +58,7 @@ LIMITS_NOTE = "Rate limits: 50 calls per minute and 2000 per day."
 
 LOGIN_NEEDED = (
     "Free Cth.ai models need a one-time login. Click 'Log in…' on the "
-    "readiness line (or see Help > AI Debug Agent > Free Cth.ai models), or "
+    "readiness line (or see Help > Agent Smith > Free Cth.ai models), or "
     "in a Cth.ai shell run:  autobots login --device-code")
 
 #: Hints from the Cth.ai wiki, shown in the model tooltip.

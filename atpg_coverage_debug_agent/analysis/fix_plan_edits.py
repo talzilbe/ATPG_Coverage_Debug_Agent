@@ -199,7 +199,7 @@ def _agent_action(edit: FixPlanEdit, index: int) -> FixAction:
         # Never estimated: the same rule the offline catalogue lives by.
         requires_measurement=True,
         feasibility_rank=2,
-        caveat="Proposed by the AI agent during its review; verify before "
+        caveat="Proposed by Agent Smith during its review; verify before "
                "acting. The offline plan is unchanged.",
     )
 

@@ -71,7 +71,7 @@ default action.
 | `enabled` | Set `false` to launch without a live channel. |
 | `allowed_commands` | Verbs the listener will run. **Enforced inside the tool** — this is the last line of defence, so keep it to viewing commands. |
 | `allowed_options` | Option names the listener will pass through. |
-| `allow_agent_eval` | `true` lets the AI agent ask to run free-form Tcl in the session. Every script is shown in the GUI and runs only after the user approves it; the agent never holds the token. Default `false`. |
+| `allow_agent_eval` | `true` lets Agent Smith ask to run free-form Tcl in the session. Every script is shown in the GUI and runs only after the user approves it; the agent never holds the token. Default `false`. |
 
 The listener binds loopback only, on an OS-assigned port, and every request
 carries a per-session token. Widening `allowed_commands` is a deliberate,
@@ -93,7 +93,7 @@ brace-quoted so Tcl performs no substitution on it.
 
 ## `cthai/free_models.json` — free Cth.ai models
 
-Site settings for the **Free · Cth.ai** group in the AI agent's model list. It
+Site settings for the **Free · Cth.ai** group in Agent Smith's model list. It
 lives in a sub-folder so the launch-profile loader never reads it. Point
 `$ATPG_CTHAI_CONFIG` at your own copy to change it.
 

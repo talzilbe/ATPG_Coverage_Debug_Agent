@@ -260,7 +260,7 @@ def _print_triage(report: AnalysisReport, fix_limit: int) -> None:
         if rec.superseded:
             tag = f" (superseded by #{rec.superseded_by})"
         elif rec.origin == "agent":
-            tag = " (AI agent proposal)"
+            tag = " (Agent Smith proposal)"
         print(f"\n  {rec.rank}. [{rec.subclass_id}] {rec.title}{tag}")
         print(f"     confidence={rec.confidence.value} "
               f"effort={rec.fix.effort} risk={rec.fix.risk}")

@@ -671,7 +671,7 @@ def _triage_section(report: AnalysisReport,
                  "— the re-run is what establishes the benefit.")
     if any(r.origin == "agent" or r.agent_notes for r in recommendations):
         lines.append(">")
-        lines.append("> The AI agent contributed to this plan. Its proposals "
+        lines.append("> Agent Smith contributed to this plan. Its proposals "
                      "are marked `[agent]`; an amended entry carries the "
                      "agent's note beside the offline rationale; a superseded "
                      "offline entry is kept at the end for reference. Verify "
@@ -682,7 +682,7 @@ def _triage_section(report: AnalysisReport,
         if rec.superseded:
             status = f" _(superseded by #{rec.superseded_by})_"
         elif rec.origin == "agent":
-            status = " _(AI agent proposal" + (
+            status = " _(Agent Smith proposal" + (
                 f", replaces #{rec.supersedes}" if rec.supersedes else "") + ")_"
         lines.append(f"### {rec.rank}. {rec.title}{status}")
         lines.append("")
@@ -786,7 +786,7 @@ def _agent_review_section(report: AnalysisReport) -> List[str]:
     if not findings:
         return []
     lines = ["## Agent Review (structured findings)", "",
-             f"> The AI agent recorded {len(findings)} finding(s) while "
+             f"> Agent Smith recorded {len(findings)} finding(s) while "
              "reviewing this analysis. The offline value is shown beside the "
              "agent's; neither replaces the other. Verify a correction "
              "before acting on it.", "",

@@ -159,6 +159,11 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
     report.constraint_diagnostics = (constraint_parse.summary()
                                      if constraint_parse else None)
     report.analysis_config = config.documented_patterns()
+    from .analysis.netlist_digest import build_digest
+    try:
+        report.netlist_digest = build_digest(netlist)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Netlist summary not built: %s", exc)
 
     # Self-audit: the paths and claims this tool just generated must trace
     # back to the inputs. A violation here is a defect in the tool, so it is

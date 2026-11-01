@@ -722,7 +722,7 @@ class TriagePanel(QWidget):
                 tip += (f" · superseded by agent proposal "
                         f"#{rec.superseded_by}; kept for reference")
             elif rec.origin == "agent":
-                tip += " · proposed by the AI agent; verify before acting"
+                tip += " · proposed by Agent Smith; verify before acting"
             elif rec.agent_notes:
                 label = f"{rec.rank}. [amended] [{rec.subclass_id}] {rec.title}"
                 tip += f" · {len(rec.agent_notes)} agent note(s)"
@@ -761,13 +761,13 @@ class TriagePanel(QWidget):
         parts = [f"<h3>{_esc(rec.title)}</h3>"]
         if rec.superseded:
             parts.append(
-                "<p style='color:#a00;'><b>Superseded.</b> The AI agent "
+                "<p style='color:#a00;'><b>Superseded.</b> Agent Smith "
                 f"proposed a different fix (entry #{rec.superseded_by}) for "
                 "this category. This offline entry is kept for reference; "
                 "the reasoning below is unchanged.</p>")
         elif rec.origin == "agent":
             parts.append(
-                "<p style='color:#0a4d8c;'><b>Proposed by the AI agent</b> "
+                "<p style='color:#0a4d8c;'><b>Proposed by Agent Smith</b> "
                 "during its review"
                 + (f", replacing offline entry #{rec.supersedes}"
                    if rec.supersedes else "")

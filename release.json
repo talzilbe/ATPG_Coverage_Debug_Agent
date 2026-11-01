@@ -1,6 +1,23 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.1",
   "releases": [
+    {
+      "version": "0.3.1",
+      "date": "2026-11-01",
+      "notes": [
+        "The app and its AI agent are now called Agent Smith: the window title, the agent tab, the Run Agent Smith button, Ask Agent Smith on Compare Runs, the help and the reports."
+      ]
+    },
+    {
+      "version": "0.3.0",
+      "date": "2026-11-01",
+      "notes": [
+        "New Compare Runs tab: compare two runs (files, saved reports or the current analysis) and see why coverage dropped or rose.",
+        "Every fault that moved gets a cause (fault list, constraint, constant, scan, ATPG effort, netlist change), plus constraint and netlist differences, hotspots and a gap plan.",
+        "Renamed or wrapped hierarchy is detected automatically; you can turn it off or edit the renames.",
+        "Four numbered steps: pick run A, pick run B, Compare, then Ask Agent Smith \u2014 the agent starts by itself and you can ask follow-up questions; export as HTML or Markdown."
+      ]
+    },
     {
       "version": "0.2.0",
       "date": "2026-11-01",
