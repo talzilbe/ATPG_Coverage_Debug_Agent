@@ -1900,7 +1900,7 @@ class DebugAgent:
                 fh.write(prompt)
         args = ([] if prompt_file else ["-p", prompt]) + [
             "-s", "--no-color", "--allow-all-tools",
-            "--no-remote", "--log-level", "error", "-C", scratch,
+            "--log-level", "error", "-C", scratch,
         ]
         if resume and session_id:
             args += ["--resume", session_id]

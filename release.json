@@ -1,6 +1,13 @@
 {
-  "version": "0.3.1",
+  "version": "0.3.2",
   "releases": [
+    {
+      "version": "0.3.2",
+      "date": "2026-11-16",
+      "notes": [
+        "Fixed sign-in check and agent runs failing with \"--no-remote was removed\" on newer GitHub Copilot CLI versions."
+      ]
+    },
     {
       "version": "0.3.1",
       "date": "2026-11-01",

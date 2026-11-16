@@ -3596,7 +3596,7 @@ class AgentPanel(QWidget):
             return
         self._start_auth_proc(
             [exe, "-p", "ping", "-s", "--no-color", "--allow-all-tools",
-             "--no-remote", "--log-level", "error"],
+             "--log-level", "error"],
             action="check")
 
     #: Seconds before an automatic start-up check is given up.
