@@ -403,6 +403,6 @@ def test_new_window_says_it_was_updated(window, tmp_path):
 
 
 def test_help_explains_updates():
-    from atpg_coverage_debug_agent.gui import main_window as mw
-    assert "Check for Updates" in mw._EVERYDAY_HELP
-    assert "ATPG_UPDATE_CHECK=0" in mw._EVERYDAY_HELP
+    from atpg_coverage_debug_agent.gui import help_text
+    assert "Check for Updates" in help_text._EVERYDAY_HELP
+    assert "ATPG_UPDATE_CHECK=0" in help_text._EVERYDAY_HELP

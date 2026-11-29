@@ -1,6 +1,16 @@
 {
-  "version": "0.3.2",
+  "version": "0.4.0",
   "releases": [
+    {
+      "version": "0.4.0",
+      "date": "2026-11-29",
+      "notes": [
+        "The Summary tab now opens with a one-page executive summary that appears within seconds of pressing Analyze (preliminary, from the fault list) and becomes final when the netlist analysis completes; the full technical report is one click away and can be exported as HTML.",
+        "Large fault lists no longer freeze the window: the Coverage Loss Table fills in the background.",
+        "Agent Smith: a notice (default after 15 min, adjustable or off) says when the agent has been silent for a long time \u2014 it never stops the run for you.",
+        "Agent Smith keeps the last 10 answers per report; pick an earlier run above the answer to read it again."
+      ]
+    },
     {
       "version": "0.3.2",
       "date": "2026-11-16",

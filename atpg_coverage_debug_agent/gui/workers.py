@@ -28,12 +28,15 @@ class AnalysisWorker(QObject):
 
     Signals:
         progress: ``(done, total, message)`` progress updates.
+        preview_ready: ``(ExecutiveSummary)`` the preliminary digest, emitted
+            once the fault list is parsed and before the netlist is read.
         finished: ``(AnalysisReport)`` on success.
         failed: ``(str)`` human-readable error message on failure.
         cancelled: emitted instead of ``finished`` when Cancel stopped the run.
     """
 
     progress = Signal(int, int, str)
+    preview_ready = Signal(object)
     finished = Signal(object)
     failed = Signal(str)
     cancelled = Signal()
@@ -50,6 +53,7 @@ class AnalysisWorker(QObject):
                 self._inputs,
                 progress=_progress_or_cancel(self.progress),
                 skill_manager=self._skill_manager,
+                preview=self.preview_ready.emit,
             )
         except AnalysisCancelled:
             self.cancelled.emit()

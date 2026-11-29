@@ -68,7 +68,8 @@ def _source_metadata(inputs: "AnalysisInputs",
 
 def analyze_paths(inputs: AnalysisInputs, progress=None,
                   skill_manager=None,
-                  config: Optional[AnalysisConfig] = None) -> AnalysisReport:
+                  config: Optional[AnalysisConfig] = None,
+                  preview=None) -> AnalysisReport:
     """Parse the three artefacts and run the analysis pipeline.
 
     Args:
@@ -81,6 +82,10 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
             fault-class role map, scan and clock pin names, tie-cell and
             dangling-net conventions, thresholds — lives there, so a new
             partition is onboarded without touching code.
+        preview: Optional ``callable(ExecutiveSummary)`` invoked once, as
+            soon as the fault list is parsed and before the netlist is read,
+            with the preliminary manager-level digest. A failure inside it is
+            logged and never fails the run.
 
     Returns:
         A populated :class:`AnalysisReport`.
@@ -105,15 +110,28 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
     warnings.extend(select_warnings)
     _validate(faults_path, "Fault list")
 
+    # The fault list is parsed FIRST: everything a reader needs for a first
+    # look (census, loss categories, first fixes) comes from it alone, and the
+    # netlist stages that follow are the slow part of the run.
     if progress:
-        progress(0, 5, "Parsing netlist")
-    netlist, netlist_origin = netlist_cache.load_or_parse(inputs.netlist_path)
-
-    if progress:
-        progress(1, 5, "Parsing fault list")
+        progress(0, 5, "Parsing fault list")
     fault_parse = parse_fault_list_file_ex(faults_path, config=config)
     faults = fault_parse.records
     warnings.extend(fault_parse.warnings)
+
+    if preview is not None:
+        try:
+            from .analysis.executive import build_preliminary
+            preview(build_preliminary(
+                faults, config=config, faults_path=faults_path,
+                fault_list_candidates=candidates,
+                design=_design_name(inputs.netlist_path) or ""))
+        except Exception as exc:  # noqa: BLE001 - a preview never fails a run
+            logger.warning("Preliminary summary not built: %s", exc)
+
+    if progress:
+        progress(1, 5, "Parsing netlist")
+    netlist, netlist_origin = netlist_cache.load_or_parse(inputs.netlist_path)
 
     constraints = []
     constraint_parse = None
@@ -202,6 +220,12 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
             design=serialize_design(netlist, report),
         )
         report.skill_results = skill_manager.run_all(ctx)
+
+    from .analysis.executive import build_final
+    try:
+        report.executive = build_final(report)
+    except Exception as exc:  # noqa: BLE001 - the digest never fails a run
+        logger.warning("Executive summary not built: %s", exc)
 
     if progress:
         progress(5, 5, "Complete")

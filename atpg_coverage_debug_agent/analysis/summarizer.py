@@ -173,6 +173,27 @@ class Summarizer:
         return groups
 
 
+def triage_population(statistics, disposition, faults: List[FaultRecord]):
+    """Pick the statistics and faults the triage should be built from.
+
+    A fault-disposition step reclassifies a block of faults into a waiver
+    subclass and excludes it from the relevant coverage column. That step
+    rewrites the AU subclass distribution, so the triage is built from the
+    RELEVANT population -- the one the ATPG tool itself debugs against --
+    while the census still reconciles against the full population.
+
+    Returns:
+        ``(relevant_statistics_or_None, triage_statistics, triage_faults)``.
+    """
+    if not disposition.has_relevant_population:
+        return None, statistics, faults
+    relevant = exclude_subclass(statistics, disposition.waiver_subclass)
+    waived = disposition.waiver_subclass.upper()
+    triage_faults = [f for f in faults
+                     if (f.dotted_class or "").upper() != waived]
+    return relevant, relevant, triage_faults
+
+
 def build_report(netlist: VerilogNetlist, faults: List[FaultRecord],
                  constraints: List[ConstraintRecord],
                  parser_warnings: Optional[List[str]] = None,
@@ -259,22 +280,10 @@ def build_report(netlist: VerilogNetlist, faults: List[FaultRecord],
 
     statistics = compute_statistics(faults, config=config)
 
-    # A fault-disposition step reclassifies a block of faults into a waiver
-    # subclass and excludes it from the relevant coverage column. That step
-    # rewrites the AU subclass distribution, so the triage is built from the
-    # RELEVANT population -- the one the ATPG tool itself debugs against --
-    # while the census below still reconciles against the full population.
     disposition = classify_snapshot(faults_path, statistics,
                                     fault_list_candidates, config)
-    relevant = None
-    triage_stats = statistics
-    triage_faults = faults
-    if disposition.has_relevant_population:
-        relevant = exclude_subclass(statistics, disposition.waiver_subclass)
-        waived = disposition.waiver_subclass.upper()
-        triage_stats = relevant
-        triage_faults = [f for f in faults
-                         if (f.dotted_class or "").upper() != waived]
+    relevant, triage_stats, triage_faults = triage_population(
+        statistics, disposition, faults)
 
     selected = enrich_categories(select_categories(triage_stats), triage_faults)
     if progress is not None:

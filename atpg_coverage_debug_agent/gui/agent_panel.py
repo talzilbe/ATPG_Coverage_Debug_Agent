@@ -401,12 +401,23 @@ class AgentPanel(QWidget):
     reopen_in_cthai_requested = Signal()
     #: The user asked to go back to the Compare Runs tab.
     back_to_compare_requested = Signal()
+    #: The running turn has produced nothing for a while: (minutes idle).
+    #: Advisory only — the run is never stopped on the user's behalf.
+    idle_warning = Signal(int)
+
+    #: Default minutes of silence before the idle notice (0 = never).
+    DEFAULT_IDLE_WARN_MINUTES = 15
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._report = None
         self._path_registry = None
         self._skill_manager = None
+        self._last_activity = 0.0
+        self._idle_warned = False
+        # Answers of earlier runs on the current report, newest first.
+        self._runs: List[dict] = []
+        self._viewing_run = 0
         self._thread: Optional[QThread] = None
         self._worker = None
         self._auth_proc = None
@@ -674,6 +685,20 @@ class AgentPanel(QWidget):
         knobs.addWidget(QLabel("Fault rows in prompt:"))
         knobs.addWidget(self.maxfaults_spin)
 
+        self.idle_warn_spin = QSpinBox()
+        self.idle_warn_spin.setRange(0, 180)
+        self.idle_warn_spin.setValue(self.DEFAULT_IDLE_WARN_MINUTES)
+        self.idle_warn_spin.setSpecialValueText("off")
+        self.idle_warn_spin.setSuffix(" min")
+        self.idle_warn_spin.setToolTip(
+            "Show a notice when the agent has produced no output and no tool "
+            "call for this long.\nIt is only a notice: the run keeps going. "
+            "Free models and deep investigations can\nlegitimately take 10 "
+            "minutes or more, so keep this generous. 0 turns it off.")
+        self.idle_warn_spin.valueChanged.connect(self._notify_config_changed)
+        knobs.addWidget(QLabel("Idle notice after:"))
+        knobs.addWidget(self.idle_warn_spin)
+
         # Truncation is silent in the payload ("... N more faults omitted"),
         # which is easy to miss. Say so next to the knob instead.
         self.maxfaults_hint = QLabel("")
@@ -850,6 +875,18 @@ class AgentPanel(QWidget):
             "Agent Response (click a fault to focus it in the table; "
             "right-click a path to open it in Tessent Visualizer)")
         resp_layout = QVBoxLayout(resp_box)
+        runs_row = QHBoxLayout()
+        self.runs_label = QLabel("Showing:")
+        self.runs_combo = QComboBox()
+        self.runs_combo.setToolTip(
+            "Earlier runs on this report. Pick one to read its answer again; "
+            "the follow-up chat always continues from the latest run.")
+        self.runs_combo.currentIndexChanged.connect(self._on_run_selected)
+        runs_row.addWidget(self.runs_label)
+        runs_row.addWidget(self.runs_combo, 1)
+        self.runs_label.setVisible(False)
+        self.runs_combo.setVisible(False)
+        resp_layout.addLayout(runs_row)
         self.response_view = QTextBrowser()
         self.response_view.setLayoutDirection(Qt.LeftToRight)
         self.response_view.setOpenLinks(False)
@@ -1706,6 +1743,7 @@ class AgentPanel(QWidget):
         self.chat_view.clear()
         self._last_response = ""
         self._answer = None
+        self._set_runs([])
         self._chat_stub = False
         self._chat_turns = []
         self._compare = None
@@ -1727,6 +1765,81 @@ class AgentPanel(QWidget):
         self._update_button_state()
         self.refresh_readiness()
 
+    # -- run history ---------------------------------------------------------
+
+    #: Earlier answers kept per report.
+    MAX_RUNS = 10
+
+    def _record_run(self, answer: str, elapsed: float) -> None:
+        """Keep the finished run's answer so it can be read again later."""
+        parsed = answer_format.parse_answer(answer)
+        verdict = parsed.sections.get("verdict")
+        headline = (verdict.body if verdict is not None else answer).strip()
+        headline = headline.splitlines()[0][:160] if headline else ""
+        self._runs.insert(0, {
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "mode": str(self.mode_combo.currentText()),
+            "model": (self.cli_model_selection()
+                      if self._chat_backend == "cli"
+                      else self.model_edit.text().strip() or "http"),
+            "backend": str(self._chat_backend or ""),
+            "answer": answer,
+            "headline": headline,
+            "duration_s": round(float(elapsed), 1),
+        })
+        del self._runs[self.MAX_RUNS:]
+        self._viewing_run = 0
+        self._refresh_runs_combo()
+
+    def _set_runs(self, runs: List[dict]) -> None:
+        self._runs = [dict(r) for r in runs][: self.MAX_RUNS]
+        self._viewing_run = 0
+        self._refresh_runs_combo()
+
+    def _refresh_runs_combo(self) -> None:
+        combo = self.runs_combo
+        combo.blockSignals(True)
+        combo.clear()
+        for i, run in enumerate(self._runs):
+            label = ("Latest run" if i == 0 else f"Run {len(self._runs) - i}")
+            label += f" — {run.get('time', '')} · {run.get('mode', '')}"
+            if run.get("model"):
+                label += f" · {run['model']}"
+            combo.addItem(label, i)
+        combo.setCurrentIndex(0 if self._runs else -1)
+        combo.blockSignals(False)
+        show = len(self._runs) >= 2
+        self.runs_label.setVisible(show)
+        combo.setVisible(show)
+
+    def _on_run_selected(self, index: int) -> None:
+        if index < 0 or index >= len(self._runs):
+            return
+        self._viewing_run = index
+        if index == 0:
+            self._render_response()
+            return
+        # An earlier answer is shown read-only: the chat, the export and the
+        # fault links keep working from the latest run's state.
+        run = self._runs[index]
+        parsed = answer_format.parse_answer(run.get("answer", ""))
+        if parsed.structured:
+            body = answer_format.render_answer_html(
+                parsed, answer_format.default_expanded(parsed), self._linkify)
+        else:
+            body = answer_format.markdown_to_html(run.get("answer", ""),
+                                                  self._linkify)
+        banner = (
+            '<p style="background:#fff8e1;border:1px solid #f0c36d;'
+            'padding:4px 8px;"><b>Showing an earlier run</b> '
+            f"({html.escape(run.get('time', ''))}, "
+            f"{html.escape(run.get('mode', ''))}). The follow-up chat "
+            "continues from the latest run.</p>")
+        theme.set_html(
+            self.response_view,
+            f'<div dir="ltr" style="text-align:left;direction:ltr;">'
+            f'{banner}{body}</div>')
+
     # -- investigation persistence (save/load with the report) ---------------
 
     def export_investigation(self) -> Optional[dict]:
@@ -1740,7 +1853,8 @@ class AgentPanel(QWidget):
                 and not fix_edits):
             return None
         return {"diagnosis": diagnosis, "chat": chat, "trace": trace,
-                "findings": findings, "fix_plan_edits": fix_edits}
+                "findings": findings, "fix_plan_edits": fix_edits,
+                "runs": [dict(r) for r in self._runs]}
 
     def import_investigation(self, data: Optional[dict]) -> None:
         """Restore a saved investigation (view-only), or clear if *data* is None."""
@@ -1753,6 +1867,7 @@ class AgentPanel(QWidget):
         self._answer = None
         self._findings = []
         self._fix_edits = []
+        self._set_runs([])
         self._set_chat_enabled(False)
         if not data:
             self.findings_changed.emit([])
@@ -1761,6 +1876,7 @@ class AgentPanel(QWidget):
         diagnosis = data.get("diagnosis", "") or ""
         if diagnosis:
             self._set_response(diagnosis)
+        self._set_runs(list(data.get("runs") or []))
         for turn in data.get("chat", []):
             self._append_chat(turn.get("role", "Agent"), turn.get("text", ""))
         trace = data.get("trace", "")
@@ -1888,6 +2004,7 @@ class AgentPanel(QWidget):
             "max_faults": int(self.maxfaults_spin.value()),
             "remember_token": self.auth_remember_check.isChecked(),
             "agent_mode": self.mode_combo.currentData(),
+            "idle_warn_minutes": int(self.idle_warn_spin.value()),
             "connection_collapsed": self._connection_collapsed,
             "show_details": self.details_visible(),
             "skip_visualizer_hint": self._skip_visualizer_hint,
@@ -1911,6 +2028,8 @@ class AgentPanel(QWidget):
         self.temp_spin.setValue(float(cfg.get("temperature", 0.0)))
         self.maxtok_spin.setValue(int(cfg.get("max_tokens", 4000)))
         self.maxfaults_spin.setValue(int(cfg.get("max_faults", 200)))
+        if "idle_warn_minutes" in cfg:
+            self.idle_warn_spin.setValue(int(cfg["idle_warn_minutes"]))
         if "remember_token" in cfg:
             self.auth_remember_check.blockSignals(True)
             self.auth_remember_check.setChecked(bool(cfg["remember_token"]))
@@ -2113,10 +2232,41 @@ class AgentPanel(QWidget):
         self._thread.start()
 
     def _on_response_token(self, chunk: str) -> None:
+        self._mark_activity()
         self._stream_buf += chunk
         self.response_view.moveCursor(QTextCursor.End)
         self.response_view.insertPlainText(chunk)
         self.response_view.moveCursor(QTextCursor.End)
+
+    # -- idle watchdog (advisory) -------------------------------------------
+
+    def _mark_activity(self) -> None:
+        """Something arrived from the agent: output, a tool call, a script."""
+        self._last_activity = time.monotonic()
+        self._idle_warned = False
+
+    def idle_seconds(self) -> float:
+        """Seconds since the running turn last showed any sign of life."""
+        if not self._busy_started:
+            return 0.0
+        return time.monotonic() - (self._last_activity or self._busy_started)
+
+    def _check_idle(self) -> None:
+        minutes = int(self.idle_warn_spin.value())
+        if minutes <= 0 or self._idle_warned or not self._busy_started:
+            return
+        if self.idle_seconds() < minutes * 60:
+            return
+        # Warn exactly once per silent stretch; the next sign of life re-arms
+        # it. Nothing is stopped here — a free model or a deep investigation
+        # can be quiet for a long time and still deliver.
+        self._idle_warned = True
+        idle = int(self.idle_seconds() // 60)
+        self._append_trace(
+            f"⚠ No output or tool call from the agent for {idle} min. It may "
+            "still be thinking (free models and deep investigations can take "
+            "10+ min); if you believe it is stuck, press Stop.")
+        self.idle_warning.emit(idle)
 
     # -- busy indicator ------------------------------------------------------
 
@@ -2141,6 +2291,8 @@ class AgentPanel(QWidget):
         self._busy_started = time.monotonic()
         self._busy_frame = 0
         self._busy_chat = chat
+        self._last_activity = self._busy_started
+        self._idle_warned = False
         self.chat_status_label.setVisible(chat)
         self._tick_busy()
         self._busy_timer.start()
@@ -2157,6 +2309,7 @@ class AgentPanel(QWidget):
         # Every second, show the tool calls the MCP server has logged so far.
         if self._busy_frame % 5 == 0:
             self._poll_tool_log()
+            self._check_idle()
 
     def _stop_busy(self) -> float:
         """Stop the animation and return how long the work took, in seconds."""
@@ -2214,6 +2367,7 @@ class AgentPanel(QWidget):
                 row = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            self._mark_activity()
             self._tool_log_calls += 1
             self._ctx_add(int(row.get("chars") or 0)
                           + len(json.dumps(row.get("args") or {})))
@@ -2322,6 +2476,7 @@ class AgentPanel(QWidget):
             if req.id in self._bridge_seen:
                 continue
             self._bridge_seen.add(req.id)
+            self._mark_activity()
             target = self._tessent_target()
             refusal = self._tessent_refusal(target)
             if req.kind == agent_bridge.KIND_STATUS:
@@ -2746,6 +2901,7 @@ class AgentPanel(QWidget):
         self._ctx_add(len(final))
         final = self._audit_answer(final)
         self._set_response(final)
+        self._record_run(final, elapsed)
         tools_note = ""
         if self._chat_backend == "cli" and self._chat_agentic:
             tools_note = (" Follow-ups keep the investigation tools."
@@ -2986,6 +3142,11 @@ class AgentPanel(QWidget):
         self._answer = answer_format.parse_answer(text)
         self._answer_expanded = answer_format.default_expanded(self._answer)
         self._answer_raw = False
+        if self._viewing_run and self._runs:
+            self._viewing_run = 0
+            self.runs_combo.blockSignals(True)
+            self.runs_combo.setCurrentIndex(0)
+            self.runs_combo.blockSignals(False)
         self._render_response()
 
     def _render_response(self, keep_scroll: bool = False) -> None:
@@ -3360,6 +3521,7 @@ class AgentPanel(QWidget):
         self._chat_thread.start()
 
     def _on_chat_token(self, chunk: str) -> None:
+        self._mark_activity()
         self._chat_stream_buf += chunk
         self.chat_view.moveCursor(QTextCursor.End)
         self.chat_view.insertPlainText(chunk)

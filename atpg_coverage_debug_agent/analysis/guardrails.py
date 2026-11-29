@@ -51,10 +51,11 @@ _CLAIM_PATTERNS = (
 #: Tokens that look path-like but are placeholders in a command template.
 _PLACEHOLDER = re.compile(r"[<>{}]")
 
-#: A constraint or tie value code such as ``C0``, ``CX``, ``T1``, ``sa0``.
-#: Prose pairs these with a slash — "constrained to C0/C1", "the sa0/sa1
-#: split" — which is not a hierarchy path and must not be checked as one.
-_VALUE_CODE = re.compile(r"^[A-Za-z]{0,2}[0-9Xx]$")
+#: A constraint or tie value code such as ``C0``, ``CX``, ``T1``, ``sa0``, or
+#: a DRC rule id such as ``A14``. Prose pairs these with a slash — "constrained
+#: to C0/C1", "the sa0/sa1 split", "A14/A15/A16 violations" — which is not a
+#: hierarchy path and must not be checked as one.
+_VALUE_CODE = re.compile(r"^[A-Za-z]{0,2}[0-9Xx]{1,3}$")
 
 # ---------------------------------------------------------------------------
 # Coverage percentages must be derivable

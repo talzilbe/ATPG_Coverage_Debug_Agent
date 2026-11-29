@@ -546,3 +546,8 @@ class AnalysisReport:
     #: The run comparison this report is the new side (B) of
     #: (``analysis.run_compare.Comparison``). Not saved with the report.
     comparison: Any = None
+    #: The manager-level digest of this report
+    #: (``analysis.executive.ExecutiveSummary``), the same object the GUI
+    #: shows within seconds of starting an analysis and refreshes once the
+    #: netlist stages finish.
+    executive: Any = None

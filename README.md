@@ -361,7 +361,16 @@ Then:
    To see what the tool does, load the `demo_*` files from `sample_data/`.
 2. Optionally pick an **output directory**.
 3. Click **Analyze**. Analysis runs on a worker thread; progress is shown in the
-   status bar.
+   status bar. Within seconds the **Summary** tab shows an **executive
+   summary** built from the fault list alone — headline coverage numbers, the
+   loss categories in plain words with a share bar, where the loss sits in the
+   hierarchy and the first actions to take — marked *Preliminary* until the
+   netlist stages finish, when it becomes *Final* and gains the mapped and
+   actionable counts. **Full technical report** on the same tab switches to
+   the complete evidence-level document Agent Smith works from (rendered on
+   first use); **Export ▾ → Executive summary (HTML)** writes the one-page
+   view for sharing. On very large fault lists the Coverage Loss Table fills
+   in the background so the Summary is never held up by it.
 4. Work the **Triage &amp; Fix Plan** tab &mdash; *Categories* for what is
    losing coverage and whether it is worth acting on, *Where the loss is* for
    the hierarchy hotspots, and *Fix Plan* for ranked proposals with copyable
@@ -485,6 +494,14 @@ set the **Copilot CLI** field to your `copilot` executable via **Browse…**
    the model makes is shown live in the **Agent Tool Trace** pane. The chat
    box can be popped out into its own window; the "agent is replying"
    indicator travels with it.
+7. Every finished run is kept (the last 10 per report): the **Showing** box
+   above the answer lets you read an earlier run again while the chat keeps
+   going from the latest one; the history is saved with the report.
+
+> A run that shows nothing for a while is not stopped on your behalf. After
+> **Idle notice after** (default 15 minutes, 0 = off) a notice says the agent
+> has been silent, so you can decide; free models and deep investigations can
+> legitimately take 10 minutes or more, so the default is generous.
 
 > With the Copilot CLI backend, **Agentic tools** must stay ticked for a real
 > investigation loop. Unticked, the enabled skills run once locally and the

@@ -148,6 +148,10 @@ def test_the_demo_fills_in_the_inputs(window):
 
 def test_the_dashboard_summarises_and_links(window, demo_report):
     _show(window, demo_report)
+    # The executive view is shown first; the dashboard belongs to the full
+    # technical report and appears once the reader switches to it.
+    assert not window.dashboard.isVisibleTo(window)
+    window._set_summary_mode("full")
     assert window.dashboard.isVisibleTo(window)
     html = window.dashboard.text()
     assert "Test coverage" in html and "Where to start" in html

@@ -196,6 +196,8 @@ def report_to_dict(report: AnalysisReport) -> Dict[str, Any]:
         "netlist_digest": (report.netlist_digest.as_dict()
                            if getattr(report, "netlist_digest", None)
                            else None),
+        "executive": (report.executive.as_dict()
+                      if getattr(report, "executive", None) else None),
     }
 
 
@@ -424,6 +426,14 @@ def dict_to_report(data: Dict[str, Any]) -> AnalysisReport:
     if evidence:
         from ..analysis.tool_evidence import ToolEvidence, apply_tool_evidence
         apply_tool_evidence(report, ToolEvidence.from_dict(evidence))
+
+    from ..analysis.executive import ExecutiveSummary, build_final
+    saved_exec = data.get("executive")
+    try:
+        report.executive = (ExecutiveSummary.from_dict(saved_exec)
+                            if saved_exec else build_final(report))
+    except Exception as exc:  # noqa: BLE001 - the digest never blocks a load
+        logger.warning("Executive summary not restored: %s", exc)
     return report
 
 
