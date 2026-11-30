@@ -1,6 +1,16 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "releases": [
+    {
+      "version": "0.4.1",
+      "date": "2026-11-30",
+      "notes": [
+        "A window running an older version now shows a banner above the tabs with an Update and restart button, in addition to the corner notice and the status-bar button.",
+        "Easier first steps: the Getting Started checklist folds to one line after your first analysis, the guided tour follows the tab you open, Agent Smith's connection settings start folded when the Copilot CLI is found and Run is the highlighted button, and the Visualizer's readiness line and Launch button sit at the top of the tab.",
+        "Coverage Loss Table: Root Cause is shown right after Class and the table gets more of the width.",
+        "Small fixes: the Pick another button under the Fault list stays in place and the note says which file was the automatic choice; help buttons are labelled ? Help; the status-bar agent chip jumps to the first thing to fix."
+      ]
+    },
     {
       "version": "0.4.0",
       "date": "2026-11-29",

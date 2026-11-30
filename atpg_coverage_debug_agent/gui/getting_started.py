@@ -108,6 +108,14 @@ class GettingStarted(QFrame):
         self._expanded = not self._expanded
         self._render()
 
+    def set_expanded(self, expanded: bool) -> None:
+        """Show the step rows, or fold the checklist to its title line."""
+        self._expanded = bool(expanded)
+        self._render()
+
+    def is_expanded(self) -> bool:
+        return self._expanded
+
     def _render(self) -> None:
         n = len(self._done)
         ok = theme.color("ok")

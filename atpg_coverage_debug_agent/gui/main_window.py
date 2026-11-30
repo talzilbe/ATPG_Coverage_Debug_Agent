@@ -122,17 +122,11 @@ def _demo_inputs() -> Optional[tuple]:
 _WELCOME_HTML = """
 <body style="font-family: Segoe UI, sans-serif; padding: 30px; color: #333;">
 <h2 style="color:#0b5394;">ATPG Coverage Debug &mdash; getting started</h2>
-<ol style="font-size: 14px; line-height: 1.7;">
-  <li>Pick a <b>Netlist</b> and a <b>Fault list</b> at the top
-      (constraints are optional) &mdash; or simply <b>drag the files onto
-      this window</b>; each one lands in the right box.</li>
-  <li>Click the blue <b>&#9654; Analyze</b> button (<b>Ctrl+R</b>).</li>
-  <li>Read this <b>Summary</b> tab: the box at the top shows the coverage and
-      where to start.</li>
-  <li>Work the <b>Triage &amp; Fix Plan</b> tab, then drill into single
-      faults in the <b>Coverage Loss Table</b>.</li>
-  <li>Optionally ask <b>Agent Smith</b> for an explanation.</li>
-</ol>
+<p style="font-size: 14px; line-height: 1.7;">Pick a <b>Netlist</b> and a
+<b>Fault list</b> at the top (constraints are optional) &mdash; or simply
+<b>drag the files onto this window</b> &mdash; then click the blue
+<b>&#9654; Analyze</b> button (<b>Ctrl+R</b>). A one-page summary appears
+here within seconds; the checklist above walks you through the rest.</p>
 <p style="color:#555;">New here? Click <b>Try the demo data</b> above to load
 a small example design. <b>Ctrl+Shift+P</b> finds any command by name,
 <b>F1</b> opens the User Guide (with every keyboard shortcut), and
@@ -197,6 +191,7 @@ class _TourBar(QFrame):
         super().__init__(window)
         self._window = window
         self._step = -1
+        self._navigating = False
         self.setStyleSheet(
             "_TourBar { background: #fff8e1; border: 1px solid #f0c36d;"
             " border-radius: 4px; }")
@@ -224,14 +219,20 @@ class _TourBar(QFrame):
     def start(self) -> None:
         self.show_step(0)
 
-    def show_step(self, index: int) -> None:
+    def show_step(self, index: int, navigate: bool = True) -> None:
         index = max(0, min(index, len(TOUR_STEPS) - 1))
         self._step = index
         tab, text = TOUR_STEPS[index]
-        self._window._switch_to_tab(tab)
-        panel = self._window.triage_panel
-        if tab == "Triage & Fix Plan":
-            panel.tabs.setCurrentIndex(2 if "Fix Plan" in text[:40] else 0)
+        if navigate:
+            self._navigating = True
+            try:
+                self._window._switch_to_tab(tab)
+                panel = self._window.triage_panel
+                if tab == "Triage & Fix Plan":
+                    panel.tabs.setCurrentIndex(
+                        2 if "Fix Plan" in text[:40] else 0)
+            finally:
+                self._navigating = False
         self.label.setText(text)
         self.back_btn.setEnabled(index > 0)
         last = index == len(TOUR_STEPS) - 1
@@ -244,6 +245,22 @@ class _TourBar(QFrame):
         else:
             self.show_step(self._step + 1)
 
+    def follow(self, tab: str, inner: int = -1) -> None:
+        """The user opened *tab* themselves: describe it, without navigating."""
+        if self._step < 0 or self._navigating:
+            return
+        matches = [i for i, (t, _text) in enumerate(TOUR_STEPS) if t == tab]
+        if not matches:
+            return
+        if tab == "Triage & Fix Plan" and inner >= 0:
+            want = matches[-1] if inner == 2 else matches[0]
+        elif self._step in matches:
+            return
+        else:
+            want = matches[0]
+        if want != self._step:
+            self.show_step(want, navigate=False)
+
     def stop(self) -> None:
         self._step = -1
         self.setVisible(False)
@@ -254,6 +271,91 @@ class _TourBar(QFrame):
         self._window.statusBar().showMessage(
             "Tour finished. Help \u2192 Show the Guided Tour replays it; "
             "F1 opens the full user guide.")
+
+
+def update_bar_model(check) -> Optional[dict]:
+    """Banner text, primary ``(action, label)`` and whether to show it."""
+    if check is None or not check.actionable:
+        return None
+    esc = html_mod.escape
+    text = f"<b>\u2b06 {esc(update_headline(check))}</b>"
+    if check.kind == updater.UPDATE:
+        primary = ("update", "Update and restart")
+        text += " Your work is carried over."
+    elif check.kind == updater.RESTART:
+        primary = ("restart", "Restart now")
+        text += " Your work is carried over."
+    elif check.can_restart:
+        primary = ("restart", f"Restart now (loads v{check.disk})")
+        text += f" {esc(check.reason)}"
+    else:
+        primary = ("copy", "Copy the update command")
+        text += f" {esc(check.reason)}"
+    return {"text": text, "primary": primary}
+
+
+class _UpdateBar(QFrame):
+    """A banner above the tabs: a newer version exists, one click gets it.
+
+    Unlike the corner notice it stays until the user acts, so a window left
+    open on an old version keeps saying so.
+    """
+
+    def __init__(self, window: "MainWindow") -> None:
+        super().__init__(window)
+        self._window = window
+        self._dismissed = ""
+        self.setStyleSheet(
+            "_UpdateBar { background: #e8f1fb; border: 1px solid #9fc3e6;"
+            " border-radius: 4px; }")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 4, 8, 4)
+        self.label = QLabel("")
+        self.label.setWordWrap(True)
+        self.label.setTextFormat(Qt.RichText)
+        row.addWidget(self.label, 1)
+        self.primary_btn = QPushButton("")
+        self.primary_btn.setStyleSheet(
+            "QPushButton { background: #0b5394; color: white; font-weight: bold;"
+            " padding: 4px 14px; border-radius: 4px; }")
+        self.primary_btn.clicked.connect(
+            lambda: self._window.run_update_action(self._action))
+        row.addWidget(self.primary_btn)
+        self.notes_btn = QPushButton("What's new\u2026")
+        self.notes_btn.clicked.connect(self._window.show_update_dialog)
+        row.addWidget(self.notes_btn)
+        self.later_btn = QPushButton("Later")
+        self.later_btn.setToolTip(
+            "Hide this banner for now. The \u2b06 button in the status bar "
+            "stays until you update.")
+        self.later_btn.clicked.connect(self.dismiss)
+        row.addWidget(self.later_btn)
+        self.skip_btn = QPushButton("Skip this version")
+        self.skip_btn.clicked.connect(
+            lambda: self._window.run_update_action("skip"))
+        row.addWidget(self.skip_btn)
+        self._action = "close"
+        self.setVisible(False)
+
+    @property
+    def action(self) -> str:
+        return self._action
+
+    def dismiss(self) -> None:
+        check = self._window._update_check
+        self._dismissed = check.target if check is not None else ""
+        self.setVisible(False)
+
+    def refresh(self, check, skipped: str) -> None:
+        model = update_bar_model(check)
+        if (model is None or check.target == skipped
+                or check.target == self._dismissed):
+            self.setVisible(False)
+            return
+        self._action, label = model["primary"]
+        self.primary_btn.setText(label)
+        theme.set_label(self.label, model["text"])
+        self.setVisible(True)
 
 
 class _QuietHTTPRequestHandler(SimpleHTTPRequestHandler):
@@ -374,6 +476,7 @@ class _FilePicker(QWidget):
         self.last_check: Optional[InputCheck] = None
         #: The path the app filled in itself; "" once the user takes over.
         self._auto_path = ""
+        self._auto_note = ""
         self._alternatives: List[str] = []
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -401,6 +504,9 @@ class _FilePicker(QWidget):
         self.note.setStyleSheet("color: #5f6b7a; font-size: 11px;")
         self.note.hide()
         note_row.addWidget(self.note, 1)
+        # Keeps the button at the right edge when the note is hidden; otherwise
+        # the layout spreads the leftover space and the button drifts.
+        note_row.addStretch(0)
         self.alt_btn = QToolButton(self)
         self.alt_btn.setText("Pick another ▾")
         self.alt_btn.setToolTip("Choose another file from the same folder.")
@@ -463,6 +569,7 @@ class _FilePicker(QWidget):
     def set_auto(self, path: str, note: str, alternatives: List[str]) -> None:
         """Fill the box for the user, saying why and offering the other files."""
         self._auto_path = path
+        self._auto_note = note
         self._alternatives = list(alternatives)
         self.set_path(path)
         self.note.setText(note)
@@ -496,15 +603,24 @@ class _FilePicker(QWidget):
             return
         text = text.strip()
         if text == self._auto_path:
-            self.note.setVisible(bool(self.note.text()))
+            self.note.setText(self._auto_note)
+            self.note.setToolTip(self._auto_note)
+            self.note.setVisible(bool(self._auto_note))
+            self.alt_btn.setVisible(bool(self._alternatives))
+            return
+        if os.path.dirname(text) == os.path.dirname(self._auto_path):
+            # The user picked a sibling: say so, and how to get back.
+            note = ("Your choice \u2014 the automatic choice was "
+                    f"{os.path.basename(self._auto_path)} (under Pick another).")
+            self.note.setText(note)
+            self.note.setToolTip(self._auto_path)
+            self.note.setVisible(True)
             self.alt_btn.setVisible(bool(self._alternatives))
             return
         # The user took over: the reason no longer describes the box.
         self.note.hide()
-        if os.path.dirname(text) == os.path.dirname(self._auto_path):
-            self.alt_btn.setVisible(bool(self._alternatives))
-            return
         self._auto_path = ""
+        self._auto_note = ""
         self._alternatives = []
         self.alt_btn.hide()
 
@@ -918,6 +1034,8 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tour_bar = _TourBar(self)
         outer.addWidget(self.tour_bar)
+        self.update_bar = _UpdateBar(self)
+        outer.addWidget(self.update_bar)
         self.find_bar = FindBar()
         outer.addWidget(self.find_bar)
         tab_help = self._help_button(
@@ -1005,6 +1123,8 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(
             lambda *_: self.agent_panel.refresh_readiness())
         self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.triage_panel.tabs.currentChanged.connect(
+            self._on_triage_tab_changed)
         self.agent_panel.run_completed.connect(
             lambda: self._gs_mark("agent"))
         self.agent_panel.auto_auth_finished.connect(self._on_auto_auth)
@@ -1250,7 +1370,13 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         # The end of a hierarchy path is the part that identifies the site.
         self.table.setTextElideMode(Qt.ElideMiddle)
-        self.table.setColumnWidth(0, 420)
+        self.table.setColumnWidth(0, 360)
+        root_col = _TABLE_HEADERS.index("Root Cause")
+        self.table.setColumnWidth(root_col, 260)
+        self.table.setColumnWidth(_TABLE_HEADERS.index("Mapping confidence"), 150)
+        # The verdict is what people come for: show it beside the class
+        # instead of 10 columns to the right (logical indices are unchanged).
+        self.table.horizontalHeader().moveSection(root_col, 2)
         for col, tip in enumerate(_TABLE_HEADER_TIPS):
             self.table.horizontalHeaderItem(col).setToolTip(tip)
         self.table.itemSelectionChanged.connect(self._on_row_selected)
@@ -1259,8 +1385,8 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.table)
         self.details = DetailsPanel()
         splitter.addWidget(self.details)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(0, 7)
+        splitter.setStretchFactor(1, 3)
         layout.addWidget(splitter, 1)
         return widget
 
@@ -1278,9 +1404,9 @@ class MainWindow(QMainWindow):
         return self.logs_view
 
     def _help_button(self, anchor: str, tip: str, slot=None) -> QToolButton:
-        """A small "?" that opens the User Guide at *anchor*."""
+        """A small "? Help" that opens the User Guide at *anchor*."""
         btn = QToolButton()
-        btn.setText("?")
+        btn.setText("? Help")
         btn.setAutoRaise(True)
         btn.setToolTip(tip)
         btn.setProperty("help_anchor", anchor)
@@ -1565,6 +1691,11 @@ class MainWindow(QMainWindow):
                 act.triggered.connect(partial(self.apply_recent, dict(entry)))
             menu.setToolTipsVisible(True)
         self.recent_btn.setEnabled(bool(recent))
+        self.recent_btn.setToolTip(
+            "Re-fill all the inputs from a design you analysed before."
+            if recent else
+            "Re-fill all the inputs from a design you analysed before. "
+            "Available after your first Analyze.")
 
     def apply_recent(self, entry: dict) -> None:
         """Fill every input box from a remembered analysis."""
@@ -3188,6 +3319,16 @@ class MainWindow(QMainWindow):
         self._switch_to_tab("Agent Smith")
         self.agent_panel.tabs.setCurrentIndex(self.agent_panel.tabs.count() - 1)
 
+    def _on_agent_chip(self) -> None:
+        """Open the agent tab; when something is missing, go straight to it."""
+        self._switch_to_tab("Agent Smith")
+        try:
+            ready = self.agent_panel.readiness_summary()[0]
+        except Exception:  # noqa: BLE001 - a shortcut must never break the UI
+            return
+        if not ready and not self.agent_panel.readiness_btn.isHidden():
+            self.agent_panel.readiness_btn.click()
+
     def _on_auto_auth(self, ok: bool, message: str) -> None:
         self._update_status_chips()
         if ok:
@@ -3245,7 +3386,7 @@ class MainWindow(QMainWindow):
 
         self.report_chip = _chip("The loaded report \u2014 click for the "
                                  "Summary", lambda: self._switch_to_tab("Summary"))
-        self.agent_chip = _chip("", lambda: self._switch_to_tab("Agent Smith"))
+        self.agent_chip = _chip("", self._on_agent_chip)
         self.vis_chip = _chip("", lambda: self._switch_to_tab("Tessent Visualizer"))
         self.theme_btn = _chip("Switch between the Light and Dark theme "
                                "(Ctrl+K, Ctrl+T)", self.toggle_theme)
@@ -3285,7 +3426,9 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001 - a status hint must never break the UI
             ready, text, tip = False, "Agent", ""
         self.agent_chip.setText(("\u2713 " if ready else "\u25cb ") + text)
-        self.agent_chip.setToolTip(tip + "\n\nClick to open the Agent Smith tab.")
+        self.agent_chip.setToolTip(
+            tip + "\n\nClick to open the Agent Smith tab"
+            + ("." if ready else " at the first thing to fix."))
         live = self.visualizer_panel.has_live_session()
         self.vis_chip.setText("\u25cf Visualizer: live" if live
                               else "\u25cb Visualizer: not open")
@@ -3454,6 +3597,9 @@ class MainWindow(QMainWindow):
     def _init_getting_started(self) -> None:
         s = self._settings
         self.getting_started.set_done(s.getting_started_done or [])
+        # Once the user has analysed something the steps fold to one line.
+        self.getting_started.set_expanded(
+            not self.getting_started.is_done("analyze"))
         self.getting_started.setVisible(not s.getting_started_hidden)
         for picker in (self.netlist_picker, self.faults_picker):
             picker.checked.connect(self._check_inputs_step)
@@ -3469,6 +3615,8 @@ class MainWindow(QMainWindow):
         gs = getattr(self, "getting_started", None)
         if gs is None or not gs.mark(step):
             return
+        if step == "analyze":
+            gs.set_expanded(False)
         self._settings.getting_started_done = gs.done_steps()
         self._settings.save()
         if gs.all_done() and gs.isVisible():
@@ -3498,6 +3646,7 @@ class MainWindow(QMainWindow):
             self._switch_to_tab("Tessent Visualizer")
 
     def _on_tab_changed(self, _index: int) -> None:
+        title = self.tabs.tabText(self.tabs.currentIndex()).replace("&&", "&")
         if self._report is not None and \
                 self.tabs.currentWidget() is self.triage_panel:
             self._gs_mark("triage")
@@ -3505,6 +3654,13 @@ class MainWindow(QMainWindow):
             self._ensure_table_complete()
         if not self.find_bar.isHidden():
             self.find_bar.hide()
+        inner = (self.triage_panel.tabs.currentIndex()
+                 if self.tabs.currentWidget() is self.triage_panel else -1)
+        self.tour_bar.follow(title, inner)
+
+    def _on_triage_tab_changed(self, index: int) -> None:
+        if self.tabs.currentWidget() is self.triage_panel:
+            self.tour_bar.follow("Triage & Fix Plan", index)
 
     # ------------------------------------------------------------------
     # Drag and drop
@@ -3633,14 +3789,15 @@ class MainWindow(QMainWindow):
 
     def _refresh_update_chip(self) -> None:
         check = self._update_check
-        show = bool(check and check.actionable
-                    and check.target != self._settings.update_skipped_version)
+        skipped = self._settings.update_skipped_version
+        show = bool(check and check.actionable and check.target != skipped)
         if show:
             self.update_chip.setText(
                 f"\u2b06 Restart for v{check.target}"
                 if check.kind == updater.RESTART else
                 f"\u2b06 Update v{check.target} available")
         self.update_chip.setVisible(show)
+        self.update_bar.refresh(check, skipped)
 
     def show_update_dialog(self) -> None:
         model = update_dialog_model(self._update_check,

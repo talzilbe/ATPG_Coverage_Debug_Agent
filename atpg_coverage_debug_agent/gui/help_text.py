@@ -53,7 +53,8 @@ a small example design so you can explore before using your own files.</div>
 <p><b>Guided tour.</b> After your first analysis a yellow bar above the tabs
 walks through Summary &rarr; Categories &rarr; Fix Plan &rarr; Coverage Loss
 Table &rarr; Agent Smith (<b>Next &rsaquo;</b> / <b>&lsaquo; Back</b> /
-<b>Skip tour</b>). <b>Help &rarr; Show the Guided Tour</b> replays it. Tabs
+<b>Skip tour</b>). It follows you: open any of those tabs yourself and the
+bar describes that one. <b>Help &rarr; Show the Guided Tour</b> replays it. Tabs
 with nothing to show yet offer <i>Try the demo data</i>, <i>Load a saved
 report</i> and <i>Pick my own files</i>. The window size and every divider
 position are remembered between sessions.</p>
@@ -83,8 +84,8 @@ removed: everything else is one click away, and this table says where.</p>
     <code>Ctrl+2</code> Triage &amp; Fix Plan, <code>Ctrl+3</code> Coverage
     Loss Table, <code>Ctrl+4</code> Agent Smith, <code>Ctrl+5</code>
     Tessent Visualizer, <code>Ctrl+6</code> Compare Runs.</td></tr>
-<tr><td>Agent Smith's connection settings (they fold away after the first
-    successful run)</td>
+<tr><td>Agent Smith's connection settings (they start folded when the
+    Copilot CLI is found, and fold after the first successful run)</td>
     <td><b class="k">Edit connection &#9662;</b> on the Agent Smith tab.
     <b class="k">Done &mdash; hide these settings</b> folds them again.</td></tr>
 <tr><td>The <b>Assembled Prompt</b> and <b>Agent Tool Trace</b> panes</td>
@@ -134,7 +135,8 @@ netlist, the app looks around its ATPG run folder (for example
 lists such as <code>.del</code>, <code>.detected</code> and disposition slices
 are never picked. A grey note under the box says why that file was chosen and
 how many others are there; beside the fault list,
-<b class="k">Pick another &#9662;</b> switches to one of the other fault lists.
+<b class="k">Pick another &#9662;</b> switches to one of the other fault lists
+(the note then names the automatic choice, so you can go back to it).
 Both boxes stay editable. With <b>Fill the fault list and constraints from a
 new netlist</b> ticked (under the netlist box), entering a netlist for another
 design replaces both paths; untick it and only empty boxes are filled in.
@@ -1461,7 +1463,9 @@ learn the first time and quick to drive every day after that.</p>
 five-step checklist: <i>pick the inputs &rarr; Analyze &rarr; review Triage
 &amp; Fix Plan &rarr; ask Agent Smith &rarr; open the design in Tessent
 Visualizer</i>. Each step ticks itself when you do it, and its button takes you
-straight there. <b>Hide checklist</b> removes it; <b>Help &rarr; Getting Started
+straight there. After your first analysis the steps fold to a single progress
+line so the summary gets the screen; <b>Show steps</b> opens them again.
+<b>Hide checklist</b> removes it; <b>Help &rarr; Getting Started
 Checklist</b> brings it back. Progress is remembered between sessions.</p>
 
 <a name="dragdrop"></a><h3>Drag and drop</h3>
@@ -1531,9 +1535,12 @@ runs again after the next analysis. They are stored in
 <a name="updates"></a><h3>Updates &mdash; getting the newest version</h3>
 <p>The app checks GitHub for a newer version when it starts and every 30
 minutes while it is open; the version you are running is in the window title.
-When there is one, a notice appears in the corner and a <b>&#11014; Update</b>
-button sits in the status bar until you act on it. Click either to see
-<i>what's new</i> and choose:</p>
+When there is one, a notice appears in the corner, a blue banner above the
+tabs says which version is available with an <b>Update and restart</b>
+button right on it, and a <b>&#11014; Update</b>
+button sits in the status bar until you act. <b>Later</b> on the banner hides
+it for this session only (the status-bar button stays). Click any of them to
+see <i>what's new</i> and choose:</p>
 <ul>
 <li><b>Update and restart</b> &mdash; downloads the new version (and any new
 Python packages it needs), checks that it starts, then opens it on your work.
@@ -1553,9 +1560,9 @@ owner). <b>Help &rarr; Check for Updates&hellip;</b> checks on demand.
 Set <code>ATPG_UPDATE_CHECK=0</code> to turn the automatic check off.</p>
 
 <a name="help_buttons"></a><h3>Help for the screen you are on</h3>
-<p>The <b>?</b> at the right end of the tab bar opens this guide at the
-section for the current tab; the <b>?</b> buttons beside the input files and
-the action buttons do the same for those.</p>
+<p>The <b>? Help</b> button at the right end of the tab bar opens this guide at
+the section for the current tab; the <b>? Help</b> buttons beside the input
+files and the action buttons do the same for those.</p>
 
 <a name="shortcuts"></a><h3>Keyboard shortcuts &mdash; the complete map</h3>
 <p>Every shortcut the application defines. The menus show the same keys next

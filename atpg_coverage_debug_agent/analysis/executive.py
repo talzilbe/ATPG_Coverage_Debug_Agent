@@ -290,8 +290,8 @@ def build_final(report: Any) -> ExecutiveSummary:
         hotspots=_hotspots(selected),
         actions=_actions(plan),
         agent_focus=focus,
-        stage_note=("Full analysis complete. Agent Smith can now investigate "
-                    "the categories below with the netlist evidence."),
+        stage_note=("Agent Smith can now investigate the categories below "
+                    "with the netlist evidence."),
         population_note=_population_note(getattr(report, "disposition",
                                                  None)),
     )

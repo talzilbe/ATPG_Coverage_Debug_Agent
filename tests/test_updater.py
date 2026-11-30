@@ -308,6 +308,79 @@ def test_nothing_to_do_shows_nothing(window, monkeypatch):
         updater.UP_TO_DATE, __version__, __version__, __version__))
     window.check_for_updates()
     assert window.update_chip.isHidden() and window.toast.isHidden()
+    assert window.update_bar.isHidden()
+
+
+def test_banner_stays_until_the_user_acts(window, monkeypatch):
+    """The corner notice fades; the banner keeps saying the window is old."""
+    monkeypatch.setattr(updater, "check", lambda: _offer())
+    window.check_for_updates()
+    bar = window.update_bar
+    assert bar.isVisibleTo(window)
+    assert "9.0 is available" in bar.label.text()
+    assert bar.action == "update" and "Update and restart" in bar.primary_btn.text()
+    # A second check (the 30-minute timer) does not re-toast but keeps the bar.
+    window.toast.hide()
+    window.check_for_updates()
+    assert bar.isVisibleTo(window)
+    # One click on the banner's button starts the update.
+    started = []
+    monkeypatch.setattr(window, "_start_update", lambda: started.append(1))
+    bar.primary_btn.click()
+    assert started == [1]
+
+
+def test_banner_later_hides_it_for_this_version_only(window, monkeypatch):
+    monkeypatch.setattr(updater, "check", lambda: _offer())
+    window.check_for_updates()
+    bar = window.update_bar
+    bar.later_btn.click()
+    assert bar.isHidden() and not window.update_chip.isHidden()
+    window.check_for_updates()
+    assert bar.isHidden(), "Later lasts for the session"
+    monkeypatch.setattr(updater, "check", lambda: _offer(target="9.1"))
+    window.check_for_updates()
+    assert bar.isVisibleTo(window) and "9.1" in bar.label.text()
+
+
+def test_banner_skip_hides_chip_and_banner(window, monkeypatch):
+    monkeypatch.setattr(updater, "check", lambda: _offer())
+    window.check_for_updates()
+    window.update_bar.skip_btn.click()
+    assert window.update_bar.isHidden() and window.update_chip.isHidden()
+    assert window._settings.update_skipped_version == "9.0"
+
+
+def test_banner_model_per_result():
+    from atpg_coverage_debug_agent.gui import main_window as mw
+    assert mw.update_bar_model(None) is None
+    assert mw.update_bar_model(updater.UpdateCheck(
+        updater.UP_TO_DATE, __version__)) is None
+    assert mw.update_bar_model(_offer())["primary"][0] == "update"
+    restart = mw.update_bar_model(_offer(updater.RESTART))
+    assert restart["primary"] == ("restart", "Restart now")
+    assert "Restart to use it" in restart["text"]
+    shared = mw.update_bar_model(_offer(updater.ASK, disk="8.5",
+                                        reason="belongs to alice"))
+    assert shared["primary"][0] == "restart" and "alice" in shared["text"]
+    blocked = mw.update_bar_model(_offer(updater.BLOCKED,
+                                         reason="local changes"))
+    assert blocked["primary"][0] == "copy" and "local changes" in blocked["text"]
+
+
+def test_an_old_window_is_told_to_restart_when_disk_is_newer(repos, window,
+                                                             monkeypatch):
+    """A newer release.json beside the running code: banner + chip say so."""
+    repos.publish("1.1")
+    g(repos.user, "pull", "-q", "--ff-only")
+    real_check = updater.check
+    monkeypatch.setattr(updater, "check",
+                        lambda: real_check(str(repos.user), running="1.0"))
+    window.check_for_updates()
+    assert window.update_bar.action == "restart"
+    assert window.update_bar.isVisibleTo(window)
+    assert "Restart for v1.1" in window.update_chip.text()
+    assert "1.1 is installed" in window.toast.label.text()
 
 
 def test_dialog_model_per_result():

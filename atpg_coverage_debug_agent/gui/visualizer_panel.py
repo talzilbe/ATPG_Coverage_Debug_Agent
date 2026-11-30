@@ -163,16 +163,19 @@ class VisualizerPanel(QWidget):
         intro.setWordWrap(True)
         outer.addWidget(intro)
 
-        outer.addWidget(self._build_profile_box())
-        outer.addWidget(self._build_setup_box())
-        outer.addWidget(self._build_inputs_box())
-        outer.addWidget(self._build_health_box())
+        # Readiness and Launch first, so neither needs scrolling to find;
+        # the form that feeds them follows.
         self.commands_dialog = self._build_commands_dialog()
+        outer.addWidget(self._build_health_box())
         outer.addLayout(self._build_button_row())
 
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
         outer.addWidget(self.status_label)
+
+        outer.addWidget(self._build_profile_box())
+        outer.addWidget(self._build_setup_box())
+        outer.addWidget(self._build_inputs_box())
 
         outer.addWidget(self._build_log_box(), 1)
 

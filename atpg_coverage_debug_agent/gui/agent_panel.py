@@ -737,6 +737,9 @@ class AgentPanel(QWidget):
         self.connection_summary.setVisible(False)
         layout.addWidget(self.connection_summary)
         self._connection_collapsed = False
+        # A found CLI needs no attention; saved settings may still expand it.
+        if self._cli_found():
+            self.set_connection_collapsed(True)
 
         # --- Mode selector ---
         mode_row = QHBoxLayout()
@@ -772,6 +775,13 @@ class AgentPanel(QWidget):
         # --- Action buttons ---
         btns = QHBoxLayout()
         self.run_btn = QPushButton("Run Agent Smith (quick)")
+        self.run_btn.setToolTip(
+            "Send the report to the model and get a written diagnosis. "
+            "Start here once the line above says Ready.")
+        self.run_btn.setStyleSheet(
+            "QPushButton { background: #0b5394; color: white; font-weight: bold;"
+            " padding: 5px 18px; border-radius: 4px; }"
+            "QPushButton:disabled { background: #9fb6cc; }")
         self.run_btn.clicked.connect(self.on_run)
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setToolTip(
@@ -1506,8 +1516,7 @@ class AgentPanel(QWidget):
                           "cthai_login"))
             items.append(("Model", "ok", self._model_display(), ""))
         elif self._current_backend() == "cli":
-            exe = self.cli_path_edit.text().strip()
-            found = bool(exe) and os.path.isfile(exe) and os.access(exe, os.X_OK)
+            found = self._cli_found()
             items.append(("Copilot CLI", "ok" if found else "fail",
                           "found" if found else "not found", "browse_cli"))
             state = self._auth_state
@@ -1608,6 +1617,10 @@ class AgentPanel(QWidget):
 
     def _current_backend(self) -> str:
         return self.backend_combo.currentData() or "http"
+
+    def _cli_found(self) -> bool:
+        exe = self.cli_path_edit.text().strip()
+        return bool(exe) and os.path.isfile(exe) and os.access(exe, os.X_OK)
 
     def _on_backend_changed(self, *args) -> None:
         """Show only the fields relevant to the selected backend."""
@@ -2039,7 +2052,10 @@ class AgentPanel(QWidget):
         if mode_idx >= 0:
             self.mode_combo.setCurrentIndex(mode_idx)
         self._on_mode_combo_changed()
-        self.set_connection_collapsed(bool(cfg.get("connection_collapsed")))
+        if "connection_collapsed" in cfg:
+            self.set_connection_collapsed(bool(cfg["connection_collapsed"]))
+        else:
+            self.set_connection_collapsed(self._cli_found())
         self._set_details_visible(bool(cfg.get("show_details")))
         self._skip_visualizer_hint = bool(cfg.get("skip_visualizer_hint"))
 

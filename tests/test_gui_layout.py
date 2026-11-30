@@ -238,6 +238,9 @@ def test_verify_reveals_the_trace_it_writes_into(panel):
 
 
 def test_the_connection_box_folds_into_one_line(panel):
+    # Starts folded only when the Copilot CLI was found on this machine.
+    assert panel._cfg_box.isVisibleTo(panel) != panel._cli_found()
+    panel.set_connection_collapsed(False)
     assert panel._cfg_box.isVisibleTo(panel)
     panel.set_connection_collapsed(True)
     assert not panel._cfg_box.isVisibleTo(panel)

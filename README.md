@@ -380,8 +380,8 @@ Then:
 6. Use **Export Markdown Report** / **Export CSV**, or **Open Report in
    Browser** for the full HTML document.
 
-The in-app **Help** (`?` in the menu) documents every tab and explains how each
-conclusion is reached.
+The in-app **Help** (the **? Help** buttons, or `F1`) documents every tab and
+explains how each conclusion is reached.
 
 ### Comparing two runs
 
@@ -402,9 +402,11 @@ has the full walkthrough.
 ### Updates
 
 The GUI checks `origin/main` on GitHub at start-up and every 30 minutes. When a
-newer version is published it shows the release notes and offers **Update and
-restart** (`git pull --ff-only`, `pip install -r requirements.txt` when it
-changed, an import check, then a restart that keeps the open work). A shared
+newer version is published, a window still running the old one shows a
+banner above the tabs (and a status-bar button) with **Update and restart**
+(`git pull --ff-only`, `pip install -r requirements.txt` when it
+changed, an import check, then a restart that keeps the open work); **What's
+new** shows the release notes. A shared
 copy the user cannot write to only offers **Restart now** once its owner has
 updated it. `ATPG_UPDATE_CHECK=0` disables the check.
 

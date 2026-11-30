@@ -456,3 +456,149 @@ def test_no_token_means_no_start_up_check(window, monkeypatch, tmp_path):
     window.agent_panel.cli_path_edit.setText(_fake_cli(tmp_path, 0))
     assert not window.auto_check_sign_in()
     assert window.agent_panel._auth_proc is None
+
+
+# ---------------------------------------------------------------------------
+# Finding your way around (new-user round 2)
+# ---------------------------------------------------------------------------
+def test_checklist_folds_after_the_first_analysis(window, demo_report):
+    gs = window.getting_started
+    assert gs.is_expanded()
+    _show(window, demo_report)
+    assert gs.is_done("analyze") and not gs.is_expanded()
+    assert gs.steps_box.isHidden()
+    gs.toggle_btn.click()
+    assert gs.is_expanded()
+
+
+def test_checklist_starts_folded_for_a_returning_user(qapp, tmp_path,
+                                                      monkeypatch):
+    monkeypatch.setattr(settings_mod, "_DEFAULT_CONFIG_FILE",
+                        tmp_path / "settings.json")
+    monkeypatch.setattr(AgentPanel, "refresh_models", lambda self: None)
+    s = settings_mod.AppSettings.load()
+    s.getting_started_done = ["inputs", "analyze"]
+    s.save()
+    win = mw.MainWindow()
+    try:
+        assert not win.getting_started.is_expanded()
+    finally:
+        win.agent_panel.shutdown()
+        win.close()
+
+
+def test_welcome_text_does_not_repeat_the_checklist():
+    assert "<ol" not in mw._WELCOME_HTML
+    assert "Analyze" in mw._WELCOME_HTML and "demo" in mw._WELCOME_HTML
+
+
+def test_tour_follows_the_tab_the_user_opens(window, demo_report):
+    _show(window, demo_report)
+    bar = window.tour_bar
+    assert bar.step == 0
+    window._switch_to_tab("Coverage Loss Table")
+    assert bar.step == 3 and "Every fault" in bar.label.text()
+    window._switch_to_tab("Triage & Fix Plan")
+    assert bar.step == 1
+    window.triage_panel.tabs.setCurrentIndex(2)
+    assert bar.step == 2 and "Fix Plan" in bar.label.text()
+    # Following never navigates: the inner tab the user chose is kept.
+    window.triage_panel.tabs.setCurrentIndex(1)
+    assert bar.step == 1
+    assert window.triage_panel.tabs.currentIndex() == 1
+    window._switch_to_tab("Compare Runs")
+    assert bar.step == 1, "a tab without a step leaves the tour where it was"
+    bar.next_btn.click()
+    assert bar.step == 2
+    assert window.tabs.tabText(window.tabs.currentIndex()) == \
+        "Triage && Fix Plan"
+
+
+def test_help_buttons_say_help(window):
+    from PySide6.QtWidgets import QToolButton
+    labels = [b.text() for b in window.findChildren(QToolButton)
+              if b.property("help_anchor") is not None]
+    assert labels and all(t == "? Help" for t in labels)
+
+
+def test_root_cause_sits_beside_the_class_column(window):
+    header = window.table.horizontalHeader()
+    root = mw._TABLE_HEADERS.index("Root Cause")
+    assert header.visualIndex(root) == 2
+    assert header.visualIndex(mw._TABLE_HEADERS.index("Class")) == 1
+    # Logical order is untouched, so every column lookup still works.
+    assert window.table.horizontalHeaderItem(root).text() == "Root Cause"
+
+
+def test_recent_button_explains_why_it_is_disabled(window):
+    assert not window.recent_btn.isEnabled()
+    assert "first Analyze" in window.recent_btn.toolTip()
+    window._settings.remember_inputs({"netlist": "/a/n.v", "faults": "/a/f"})
+    window._refresh_recent_menus()
+    assert window.recent_btn.isEnabled()
+    assert "first Analyze" not in window.recent_btn.toolTip()
+
+
+def test_agent_chip_jumps_to_the_first_gap(window, monkeypatch):
+    panel = window.agent_panel
+    panel.cli_path_edit.setText("/no/such/copilot")
+    panel.refresh_readiness()
+    assert panel._readiness_action == "browse_cli"
+    browsed = []
+    monkeypatch.setattr(panel, "_on_browse_cli", lambda: browsed.append(1))
+    window._update_status_chips()
+    assert "first thing to fix" in window.agent_chip.toolTip()
+    window.agent_chip.click()
+    assert window.tabs.currentWidget() is window._agent_tab
+    assert browsed == [1]
+    assert not panel._connection_collapsed
+
+
+def test_agent_settings_fold_when_the_cli_is_found(qapp, tmp_path,
+                                                   monkeypatch):
+    monkeypatch.setattr(settings_mod, "_DEFAULT_CONFIG_FILE",
+                        tmp_path / "settings.json")
+    monkeypatch.setattr(AgentPanel, "refresh_models", lambda self: None)
+    from atpg_coverage_debug_agent.gui import agent_panel as ap
+    monkeypatch.setattr(ap, "_DEFAULT_CLI_PATH", _fake_cli(tmp_path, 0))
+    panel = AgentPanel()
+    try:
+        assert panel._connection_collapsed
+        assert panel.connection_summary.isVisibleTo(panel)
+        assert "Copilot CLI" in panel.connection_label.text()
+        # Saved settings win over the default.
+        panel.import_settings({"backend": "cli",
+                               "connection_collapsed": False})
+        assert not panel._connection_collapsed
+        panel.import_settings({"backend": "cli"})
+        assert panel._connection_collapsed
+    finally:
+        panel.shutdown()
+    monkeypatch.setattr(ap, "_DEFAULT_CLI_PATH", "/no/such/copilot")
+    panel = AgentPanel()
+    try:
+        assert not panel._connection_collapsed
+    finally:
+        panel.shutdown()
+
+
+def test_run_agent_is_the_primary_button(window):
+    assert "#0b5394" in window.agent_panel.run_btn.styleSheet()
+
+
+def test_visualizer_readiness_comes_before_the_form(window):
+    from PySide6.QtWidgets import QGroupBox
+    panel = window.visualizer_panel
+    layout = panel.layout()
+    order = []
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        w = item.widget()
+        if isinstance(w, QGroupBox):
+            order.append(w.title())
+        elif item.layout() is not None and any(
+                item.layout().itemAt(j).widget() is panel.launch_btn
+                for j in range(item.layout().count())):
+            order.append("<launch>")
+    assert order.index("Ready to launch?") < order.index("<launch>")
+    assert order.index("<launch>") < order.index("Project profile")

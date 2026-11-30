@@ -234,11 +234,18 @@ def test_editing_the_filled_path_hides_the_reason(window, netlist):
     auto = faults.path()
     other = os.path.join(os.path.dirname(auto), "blk.faults.gz")
     faults.set_path(other)
-    assert faults.note.isHidden() and not faults.is_auto
+    assert not faults.is_auto
+    # A sibling keeps a note saying which file the app would have chosen.
+    assert not faults.note.isHidden()
+    assert "Your choice" in faults.note.text()
+    assert os.path.basename(auto) in faults.note.text()
     assert not faults.alt_btn.isHidden()
     labels = [label for label, _ in faults.alt_menu_model()]
     assert any("(auto choice)" in label for label in labels)
+    faults.set_path(auto)
+    assert "final fault list" in faults.note.text()
     faults.set_path("/elsewhere/x.faults")
+    assert faults.note.isHidden()
     assert faults.alt_btn.isHidden()
 
 
