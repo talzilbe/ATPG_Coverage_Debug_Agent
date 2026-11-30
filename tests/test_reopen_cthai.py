@@ -207,6 +207,28 @@ def test_old_window_closes_only_when_the_new_one_is_ready(
     assert manifest["reports"][0]["report"] == "report_0.json"
 
 
+def test_reopen_hands_the_github_token_to_the_new_window(
+        window, tmp_path, monkeypatch, demo_report, ward):
+    from atpg_coverage_debug_agent.config import credentials
+    _show(window, demo_report)
+    seen = tmp_path / "seen.txt"
+    fake_py = _exe(tmp_path / "py",
+                   f"#!{sys.executable}\nimport os, sys\n"
+                   "m = sys.argv[sys.argv.index('--restore') + 1]\n"
+                   f"open({str(seen)!r}, 'w').write(os.environ.get("
+                   f"{credentials.HANDOFF_ENV!r}, ''))\n"
+                   "open(os.path.join(os.path.dirname(m), 'ready'), 'w')"
+                   ".close()\n")
+    monkeypatch.setattr(sys, "executable", fake_py)
+    window.agent_panel.auth_token_edit.setText("gho_live")   # uncommitted
+    window._start_reopen()
+    _wait(window)
+    assert window.closed == [True] and not window.errors
+    assert seen.read_text() == "gho_live"
+    # Remember was on (the default), so the store has it for next time too.
+    assert credentials.load_github_token() == "gho_live"
+
+
 def test_a_failed_start_keeps_the_old_window(window, tmp_path, monkeypatch,
                                              demo_report):
     _show(window, demo_report)

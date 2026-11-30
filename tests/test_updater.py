@@ -467,6 +467,38 @@ def test_restart_hands_the_work_to_the_new_version(window, tmp_path,
     assert cwd == updater.REPO_ROOT and path.startswith(updater.REPO_ROOT)
 
 
+def test_restart_carries_the_github_token_in_memory_only(window, tmp_path,
+                                                          monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from atpg_coverage_debug_agent.config import credentials
+    seen = tmp_path / "seen.txt"
+    fake = tmp_path / "py"
+    fake.write_text(
+        f"#!{sys.executable}\nimport glob, json, os, sys\n"
+        "m = sys.argv[sys.argv.index('--restore') + 1]\n"
+        "files = ''.join(open(f).read() for f in "
+        "glob.glob(os.path.join(os.path.dirname(m), '*.json')))\n"
+        f"open({str(seen)!r}, 'w').write(json.dumps([os.environ.get("
+        f"{credentials.HANDOFF_ENV!r}), 'gho_live' in files]))\n"
+        "open(os.path.join(os.path.dirname(m), 'ready'), 'w').close()\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(sys, "executable", str(fake))
+    # Pasted, never committed, and the user chose not to remember it.
+    window.agent_panel.auth_remember_check.setChecked(False)
+    window.agent_panel.auth_token_edit.setText("gho_live")
+    window._start_handoff("update")
+    end = time.monotonic() + 20
+    while window._reopen_state is not None:
+        assert time.monotonic() < end
+        QApplication.processEvents()
+        window._poll_reopen()
+        time.sleep(0.05)
+    assert window.closed == [True] and not window.errors
+    handed, on_disk = json.loads(seen.read_text())
+    assert handed == "gho_live" and on_disk is False
+    assert credentials.load_github_token() == ""
+
+
 def test_new_window_says_it_was_updated(window, tmp_path):
     from atpg_coverage_debug_agent.gui import reopen
     manifest = reopen.write_snapshot(tmp_path, [], -1, None, None, "",

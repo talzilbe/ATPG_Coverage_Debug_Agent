@@ -1549,7 +1549,8 @@ see <i>what's new</i> and choose:</p>
 <li><b>Update and restart</b> &mdash; downloads the new version (and any new
 Python packages it needs), checks that it starts, then opens it on your work.
 Your reports and partitions, edits and waivers, the agent's diagnosis and
-chat, the open tab and the connection to a running Tessent Visualizer session
+chat, the open tab, the GitHub token in the Authentication tab and the
+connection to a running Tessent Visualizer session
 are carried over; this window closes once the new one has loaded them. If
 anything fails, this window keeps running and nothing is lost.</li>
 <li><b>Restart now</b> &mdash; shown when the newer version is already on disk

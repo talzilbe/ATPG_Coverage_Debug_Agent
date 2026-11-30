@@ -66,7 +66,9 @@ def test_corrupt_file_returns_empty(cred_path):
 def test_store_lives_under_the_process_owner_home():
     pwd = pytest.importorskip("pwd")
     home = pwd.getpwuid(os.getuid()).pw_dir
-    assert str(credentials._DEFAULT_CREDENTIALS_FILE).startswith(home)
+    # conftest points _DEFAULT_CREDENTIALS_FILE at a temp file; check the
+    # derivation the real GUI uses.
+    assert str(credentials.user_config_dir() / "credentials.json").startswith(home)
 
 
 def test_home_dir_ignores_a_hijacked_home_env(monkeypatch, tmp_path):
@@ -159,3 +161,59 @@ def test_token_is_never_written_to_settings(qapp, isolated_store):
     cfg = panel.export_settings()
     assert "gho_secret" not in str(cfg)
     assert cfg["remember_token"] is True
+
+
+# -- hand-off to a restarted window (update / reopen) -------------------------
+
+def test_handoff_env_carries_the_token_and_take_consumes_it(monkeypatch):
+    env = credentials.handoff_env({"PATH": "/bin"}, "  gho_live ")
+    assert env[credentials.HANDOFF_ENV] == "gho_live"
+    assert credentials.handoff_env({credentials.HANDOFF_ENV: "x"}, "") == {}
+    monkeypatch.setenv(credentials.HANDOFF_ENV, "gho_live")
+    assert credentials.take_handoff_token() == "gho_live"
+    # Consumed: children of the new window must not inherit it.
+    assert credentials.HANDOFF_ENV not in os.environ
+    assert credentials.take_handoff_token() == ""
+
+
+def test_handoff_token_saves_an_uncommitted_token_when_remembered(
+        qapp, isolated_store):
+    panel = AgentPanel()
+    panel.auth_token_edit.setText("gho_pasted")   # no Enter, no focus change
+    assert panel.handoff_token() == "gho_pasted"
+    assert credentials.load_github_token(isolated_store) == "gho_pasted"
+
+
+def test_handoff_token_travels_even_when_not_remembered(qapp, isolated_store):
+    panel = AgentPanel()
+    panel.auth_remember_check.setChecked(False)
+    panel.auth_token_edit.setText("gho_private")
+    assert panel.handoff_token() == "gho_private"
+    assert credentials.load_github_token(isolated_store) == ""
+
+
+def test_new_window_takes_the_handed_over_token_without_storing_it(
+        qapp, isolated_store, monkeypatch):
+    monkeypatch.setenv(credentials.HANDOFF_ENV, "gho_handed")
+    panel = AgentPanel()
+    assert panel.auth_token_edit.text() == "gho_handed"
+    assert panel.current_config().cli_token == "gho_handed"
+    assert "carried over" in panel.auth_status_label.text()
+    assert credentials.HANDOFF_ENV not in os.environ
+    # Only the user's choice (remember on + a check/commit) writes the store.
+    assert credentials.load_github_token(isolated_store) == ""
+
+
+def test_handed_over_token_wins_over_an_older_saved_one(
+        qapp, isolated_store, monkeypatch):
+    credentials.save_github_token("gho_old", isolated_store)
+    monkeypatch.setenv(credentials.HANDOFF_ENV, "gho_current")
+    panel = AgentPanel()
+    assert panel.auth_token_edit.text() == "gho_current"
+
+
+def test_closing_the_panel_saves_an_uncommitted_token(qapp, isolated_store):
+    panel = AgentPanel()
+    panel.auth_token_edit.setText("gho_pasted")
+    panel.shutdown()
+    assert credentials.load_github_token(isolated_store) == "gho_pasted"

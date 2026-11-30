@@ -405,7 +405,9 @@ The GUI checks `origin/main` on GitHub at start-up and every 30 minutes. When a
 newer version is published, a window still running the old one shows a
 banner above the tabs (and a status-bar button) with **Update and restart**
 (`git pull --ff-only`, `pip install -r requirements.txt` when it
-changed, an import check, then a restart that keeps the open work); **What's
+changed, an import check, then a restart that keeps the open work, including
+the GitHub token from the Authentication tab — passed to the new process in
+memory, never written into the hand-over files); **What's
 new** shows the release notes. A shared
 copy the user cannot write to only offers **Restart now** once its owner has
 updated it. `ATPG_UPDATE_CHECK=0` disables the check.

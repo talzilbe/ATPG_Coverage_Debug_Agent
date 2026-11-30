@@ -35,6 +35,11 @@ _KEYRING_USER = "github_token"
 
 _KEY = "github_token"
 
+#: Environment variable that carries the in-memory token to a restarted
+#: window (update / reopen hand-off). It never touches the disk, so it also
+#: covers a token the user chose *not* to remember.
+HANDOFF_ENV = "ATPG_HANDOFF_GITHUB_TOKEN"
+
 
 def _home_dir() -> Path:
     """Home directory of the account that owns this process.
@@ -201,3 +206,22 @@ def clear_github_token(path: Optional[Path] = None) -> None:
         cred_path.unlink(missing_ok=True)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not remove %s: %s", cred_path, exc)
+
+
+def handoff_env(env: dict, token: str) -> dict:
+    """Put *token* into *env* for the window that takes over this one."""
+    token = (token or "").strip()
+    if token:
+        env[HANDOFF_ENV] = token
+    else:
+        env.pop(HANDOFF_ENV, None)
+    return env
+
+
+def take_handoff_token() -> str:
+    """The token the previous window handed over, or "".
+
+    The variable is removed from this process so no child (the Copilot CLI,
+    a terminal, Tessent) inherits it.
+    """
+    return (os.environ.pop(HANDOFF_ENV, "") or "").strip()

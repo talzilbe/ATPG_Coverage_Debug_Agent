@@ -41,6 +41,7 @@ from ..app import AnalysisInputs, PartitionInputs, _design_name
 from ..agent import cth_models
 from ..analysis import investigate, report_edit
 from ..analysis.input_discovery import InputDiscovery, discover_inputs
+from ..config import credentials
 from ..config.settings import AppSettings
 from ..models import AnalysisReport, FaultAnalysisResult
 from ..reporting.csv_report import write_csv
@@ -3940,6 +3941,9 @@ class MainWindow(QMainWindow):
                 self.agent_panel.export_investigation())
         self.save_layout()
         self._save_settings()
+        # The GitHub token is never written into the snapshot; it travels to
+        # the new process in memory (and into the store when remembered).
+        token = self.agent_panel.handoff_token()
         manifest = None
         try:
             ward = (updater.handoff_dir() if reason == "update"
@@ -3953,16 +3957,19 @@ class MainWindow(QMainWindow):
             if reason == "update":
                 argv, env = updater.restart_command(
                     str(manifest), sys.executable, _REPO_ROOT)
+                cwd = _REPO_ROOT
             else:
-                argv, env = cth_models.reopen_argv(
+                argv = cth_models.reopen_argv(
                     str(manifest), sys.executable, _REPO_ROOT,
-                    os.environ.get("COPILOT_HOME", "")), None
+                    os.environ.get("COPILOT_HOME", ""))
+                env, cwd = dict(os.environ), None
+            credentials.handoff_env(env, token)
             log_path = ward / "reopen.log"
             with open(log_path, "wb") as log:
                 proc = subprocess.Popen(
                     argv, stdin=subprocess.DEVNULL, stdout=log,
                     stderr=subprocess.STDOUT, start_new_session=True,
-                    env=env, cwd=_REPO_ROOT if env is not None else None)
+                    env=env, cwd=cwd)
         except (OSError, ValueError) as exc:
             if manifest is not None:
                 reopen.discard(manifest)

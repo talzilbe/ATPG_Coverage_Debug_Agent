@@ -1225,22 +1225,40 @@ class AgentPanel(QWidget):
     # -- remembered GitHub token ---------------------------------------------
 
     def _restore_saved_token(self) -> None:
-        """Pre-fill the token field from the credential store, if one is saved."""
-        try:
-            token = credentials.load_github_token()
-        except Exception:  # noqa: BLE001
-            logger.exception("Could not read the saved GitHub token")
-            return
+        """Pre-fill the token field: the one the previous window handed over
+        (an update or reopen) wins, else the credential store."""
+        handed = credentials.take_handoff_token()
+        token = handed
+        if not token:
+            try:
+                token = credentials.load_github_token()
+            except Exception:  # noqa: BLE001
+                logger.exception("Could not read the saved GitHub token")
+                return
         if not token:
             return
         # Block signals so restoring does not re-write the store.
         self.auth_token_edit.blockSignals(True)
         self.auth_token_edit.setText(token)
         self.auth_token_edit.blockSignals(False)
+        if handed:
+            self.auth_status_label.setText(
+                "GitHub token carried over from the previous window.")
+            return
         self.auth_remember_check.setChecked(True)
         self.auth_status_label.setText(
             "Saved GitHub token loaded — press 'Check authentication' to "
             "confirm it is still valid.")
+
+    def handoff_token(self) -> str:
+        """The token for a window that takes over this one.
+
+        Saves it first when the user asked to remember it, so a token that
+        was pasted but never committed (no Enter, no focus change) is not
+        lost; the value itself travels in memory either way.
+        """
+        self._persist_token(announce=False)
+        return self.auth_token_edit.text().strip()
 
     def _persist_token(self, announce: bool = True) -> None:
         """Save (or clear) the token according to the 'remember' checkbox."""
@@ -3062,6 +3080,11 @@ class AgentPanel(QWidget):
         """
         self._busy_timer.stop()
         self._reject_all_tessent("The GUI is closing.", "cancelled")
+        # A token pasted without Enter/focus change was never committed.
+        try:
+            self._persist_token(announce=False)
+        except Exception:  # noqa: BLE001 - closing must never fail
+            logger.exception("Could not save the GitHub token on close")
         # Stop a turn in flight first, so the wait below is short.
         for worker in (self._worker, self._chat_worker):
             if worker is not None:

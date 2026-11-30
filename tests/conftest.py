@@ -30,6 +30,13 @@ def _isolated_user_profile_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("ATPG_CTHAI_CATALOG", str(tmp_path / "no_cthai.json"))
     # Every MainWindow would otherwise ask GitHub for a newer version.
     monkeypatch.setenv("ATPG_UPDATE_CHECK", "0")
+    # Panels must neither read the developer's real GitHub token nor write
+    # a test token into their store (shutdown() saves the field).
+    from atpg_coverage_debug_agent.config import credentials
+    monkeypatch.setattr(credentials, "_DEFAULT_CREDENTIALS_FILE",
+                        tmp_path / "creds" / "credentials.json")
+    monkeypatch.setattr(credentials, "_keyring", lambda: None)
+    monkeypatch.delenv(credentials.HANDOFF_ENV, raising=False)
 
 
 @pytest.fixture
