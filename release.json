@@ -1,6 +1,13 @@
 {
-  "version": "0.4.1",
+  "version": "0.4.2",
   "releases": [
+    {
+      "version": "0.4.2",
+      "date": "2026-11-30",
+      "notes": [
+        "Agent Smith: Refresh (and every start-up) now re-reads the free Cth.ai model catalogue as well as the Copilot list, so a model newly added to the free group appears without a restart; the status line names what was added or withdrawn. Works even when no Copilot CLI path is set."
+      ]
+    },
     {
       "version": "0.4.1",
       "date": "2026-11-30",

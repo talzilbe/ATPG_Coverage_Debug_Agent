@@ -330,6 +330,9 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+_REAL_REFRESH = ap.AgentPanel.refresh_models
+
+
 @pytest.fixture
 def panel(qapp, catalog, tokens, plain_shell, fake_psetup, monkeypatch):
     monkeypatch.setattr(ap.AgentPanel, "refresh_models", lambda self: None)
@@ -373,6 +376,69 @@ def test_picking_a_free_model_sets_the_config_and_survives_settings(panel):
     panel._apply_models([cli_models.ModelInfo("auto"),
                          cli_models.ModelInfo("gpt-5.6-sol")])
     assert panel.cli_model_selection() == "cth.ai:google/gemini-3.8-flash"
+
+
+def _write_catalog(path, ids_names):
+    with open(path, "w") as fh:
+        json.dump({"models": [
+            {"id": mid, "displayName": "Cth.ai " + name,
+             "auth": {"scope_group": "llm_access"}}
+            for mid, name in ids_names]}, fh)
+
+
+def test_refresh_re_reads_the_free_catalogue(panel, catalog, qapp):
+    """New free models (e.g. a new Gemini) appear after Refresh, and the
+    Copilot list is untouched when the CLI cannot be asked."""
+    _pick(panel, "qwen3.8-27b-bf16")
+    _write_catalog(catalog, [("google/gemini-4-neon", "Gemini 4 Neon"),
+                             ("google/gemini-4-carbon", "Gemini 4 Carbon"),
+                             ("qwen3.8-27b-bf16", "Qwen 3.8 27B BF16")])
+    worker = ap._ModelListWorker("", "", "")
+    got = []
+    worker.finished.connect(lambda models, free: got.append((models, free)))
+    worker.run()
+    (models, free), = got
+    assert models == [] and [m.name for m in free] == [
+        "Gemini 4 Neon", "Gemini 4 Carbon", "Qwen 3.8 27B BF16"]
+    panel._on_models_fetched(models, free)
+    items = _items(panel)
+    assert items[1:4] == ["Gemini 4 Neon  (free)", "Gemini 4 Carbon  (free)",
+                          "Qwen 3.8 27B BF16  (free)"]
+    assert items[-2:] == ["auto", "claude-opus-5"]
+    # The selection survives, and the status says what changed.
+    assert panel.cli_model_selection() == "cth.ai:qwen3.8-27b-bf16"
+    status = panel.status_label.text()
+    assert "3 free Cth.ai models" in status
+    assert "new: Gemini 4 Neon, Gemini 4 Carbon" in status
+    assert "no longer offered: Gemini 3.8 Flash" in status
+
+
+def test_refresh_without_a_cli_path_still_refreshes_the_free_group(
+        panel, catalog, qapp, monkeypatch):
+    import time
+    monkeypatch.setattr(ap.AgentPanel, "refresh_models", _REAL_REFRESH)
+    panel.cli_path_edit.setText("")
+    panel.refresh_models()
+    assert panel._model_thread is not None
+    assert "free Cth.ai model catalogue" in panel.status_label.text()
+    deadline = time.monotonic() + 20
+    while panel._model_thread is not None and time.monotonic() < deadline:
+        qapp.processEvents()
+    assert panel._model_thread is None
+    assert panel.cli_model_refresh_btn.isEnabled()
+    assert "2 free Cth.ai models (unchanged)" in panel.status_label.text()
+    assert _items(panel)[1:3] == ["Gemini 3.8 Flash  (free)",
+                                  "Qwen 3.8 27B BF16  (free)"]
+
+
+def test_an_unreadable_catalogue_keeps_the_free_group(panel):
+    before = _items(panel)
+    assert not panel._apply_free_models([])
+    assert _items(panel) == before
+    panel._on_models_fetched([], [])
+    assert _items(panel) == before
+    assert "keeping the last known one" in panel.status_label.text()
+    assert "kept the 2 free Cth.ai models" in panel.status_label.text()
 
 
 def test_note_explains_free_and_slow_and_login(panel):

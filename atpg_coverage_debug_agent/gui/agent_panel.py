@@ -133,9 +133,10 @@ _CHAT_OUTPUT_CHARS = 4000
 
 
 class _ModelListWorker(QObject):
-    """Asks the Copilot CLI for its current model list, off the GUI thread."""
+    """Re-reads both model lists off the GUI thread: the Copilot CLI's own
+    list and the free Cth.ai catalogue (a JSON file on a network share)."""
 
-    finished = Signal(list)
+    finished = Signal(list, list)
 
     def __init__(self, cli_path: str, cli_home: str, token: str) -> None:
         super().__init__()
@@ -145,12 +146,19 @@ class _ModelListWorker(QObject):
 
     def run(self) -> None:
         try:
-            models = cli_models.fetch_models(self._cli_path, self._cli_home,
-                                             self._token)
+            free = cth_models.load_free_models()
         except Exception:  # noqa: BLE001
-            logger.exception("Model list refresh failed")
-            models = []
-        self.finished.emit(models)
+            logger.exception("Free model catalogue refresh failed")
+            free = []
+        models: list = []
+        if self._cli_path:
+            try:
+                models = cli_models.fetch_models(self._cli_path, self._cli_home,
+                                                 self._token)
+            except Exception:  # noqa: BLE001
+                logger.exception("Model list refresh failed")
+                models = []
+        self.finished.emit(models, free)
 
 
 class _AgentWorker(QObject):
@@ -583,8 +591,9 @@ class AgentPanel(QWidget):
         model_row.addWidget(self.cli_model_combo, 1)
         self.cli_model_refresh_btn = QPushButton("Refresh")
         self.cli_model_refresh_btn.setToolTip(
-            "Re-read the model list from the Copilot CLI. This also happens "
-            "automatically each time the GUI starts.")
+            "Re-read the model list from the Copilot CLI and the free Cth.ai "
+            "catalogue. This also happens automatically each time the GUI "
+            "starts.")
         self.cli_model_refresh_btn.clicked.connect(self.refresh_models)
         model_row.addWidget(self.cli_model_refresh_btn)
         model_box = QVBoxLayout()
@@ -1271,8 +1280,31 @@ class AgentPanel(QWidget):
         """Repopulate the model combo from *models*, keeping the selection."""
         if not models:
             return
-        current = self.cli_model_selection()
         self._copilot_models = list(models)
+        self._refill_model_combo()
+
+    def _apply_free_models(self, free: list) -> bool:
+        """Replace the free Cth.ai group; True when the catalogue changed.
+
+        An empty list is kept as-is only when the previous read also found
+        nothing, so a catalogue that disappears (or fails to read) does not
+        wipe a group the user may be using mid-session.
+        """
+        free = list(free or [])
+        if not free and self._free_models:
+            return False
+        if [m.model_id for m in free] == [m.model_id for m in self._free_models] \
+                and [m.name for m in free] == [m.name for m in self._free_models]:
+            self._free_models = free
+            return False
+        self._free_models = free
+        self._refill_model_combo()
+        self._update_model_note()
+        self.refresh_readiness()
+        return True
+
+    def _refill_model_combo(self) -> None:
+        current = self.cli_model_selection()
         self.cli_model_combo.blockSignals(True)
         self._fill_model_combo(current or "auto")
         self.cli_model_combo.blockSignals(False)
@@ -1449,16 +1481,19 @@ class AgentPanel(QWidget):
         return True
 
     def refresh_models(self) -> None:
-        """Re-read the model list from the Copilot CLI in the background."""
+        """Re-read both model lists in the background: the Copilot CLI's and
+        the free Cth.ai catalogue. Works without a CLI path (free list only)."""
         if self._model_thread is not None:
             return
         cli_path = self.cli_path_edit.text().strip()
         if not cli_path or not os.path.isfile(cli_path):
-            self.status_label.setText(
-                "Set a valid Copilot CLI path to refresh the model list.")
-            return
+            cli_path = ""
         self.cli_model_refresh_btn.setEnabled(False)
-        self.status_label.setText("Reading the model list from the Copilot CLI…")
+        self.status_label.setText(
+            "Reading the model list from the Copilot CLI and the free Cth.ai "
+            "catalogue\u2026" if cli_path else
+            "Reading the free Cth.ai model catalogue\u2026 (set a valid Copilot "
+            "CLI path to refresh the Copilot models too)")
         self._model_thread = QThread()
         self._model_worker = _ModelListWorker(
             cli_path, self.cli_home_edit.text().strip(),
@@ -1470,16 +1505,47 @@ class AgentPanel(QWidget):
         self._model_thread.finished.connect(self._model_cleanup)
         self._model_thread.start()
 
-    def _on_models_fetched(self, models: list) -> None:
+    @staticmethod
+    def _free_diff(before: list, after: list) -> str:
+        old = {m.model_id: m.name for m in before}
+        new = {m.model_id: m.name for m in after}
+        parts = []
+        added = [new[k] for k in new if k not in old]
+        gone = [old[k] for k in old if k not in new]
+        if added:
+            parts.append("new: " + ", ".join(added))
+        if gone:
+            parts.append("no longer offered: " + ", ".join(gone))
+        return "; ".join(parts)
+
+    def _on_models_fetched(self, models: list, free=None) -> None:
+        notes = []
+        if free is not None:
+            before = list(self._free_models)
+            if self._apply_free_models(free):
+                diff = self._free_diff(before, self._free_models)
+                notes.append(f"{len(self._free_models)} free Cth.ai models"
+                             + (f" ({diff})" if diff else ""))
+            elif self._free_models and not free:
+                notes.append(f"kept the {len(self._free_models)} free Cth.ai "
+                             "models (catalogue not readable right now)")
+            elif self._free_models:
+                notes.append(f"{len(self._free_models)} free Cth.ai models "
+                             "(unchanged)")
+            elif cth_models.setup_command():
+                notes.append("no free Cth.ai models (catalogue not readable "
+                             "on this host)")
         if not models:
-            self.status_label.setText(
-                "Could not read the model list — keeping the last known one. "
-                "Check the CLI path and authentication.")
+            head = ("Could not read the Copilot model list \u2014 keeping the "
+                    "last known one. Check the CLI path and authentication.")
+            self.status_label.setText(head + (" " + "; ".join(notes) + "."
+                                              if notes else ""))
             return
         self._apply_models(models)
         cli_models.save_cached_models(models)
         self.status_label.setText(
-            f"Model list updated from the Copilot CLI ({len(models)} models).")
+            f"Model list updated: {len(models)} Copilot models"
+            + (", " + "; ".join(notes) if notes else "") + ".")
 
     def _model_cleanup(self) -> None:
         self._model_thread = None

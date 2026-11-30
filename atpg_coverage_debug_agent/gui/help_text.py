@@ -629,7 +629,11 @@ settings</b> to fold it yourself. The choice is remembered.</p>
       account can use and refills the drop-down, so newly released models
       appear on their own. The last answer is cached per user, so the list is
       populated instantly at start and updated a moment later; press
-      <b>Refresh</b> next to the box to re-read it on demand. The box stays
+      <b>Refresh</b> next to the box to re-read it on demand. Refresh also
+      re-reads the site's <b>free Cth.ai</b> catalogue, so a model added
+      there (a new Gemini, say) appears in the Free group without a restart;
+      the status line under the buttons names what was added or withdrawn.
+      The box stays
       editable, so a model id the CLI has not advertised can still be typed
       in.</li>
   <li class="step"><b>OpenAI-compatible HTTP endpoint</b> &mdash; point at an
