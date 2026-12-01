@@ -1565,9 +1565,10 @@ owner). <b>Help &rarr; Check for Updates&hellip;</b> checks on demand.
 Set <code>ATPG_UPDATE_CHECK=0</code> to turn the automatic check off.</p>
 
 <a name="help_buttons"></a><h3>Help for the screen you are on</h3>
-<p>The <b>? Help</b> button at the right end of the tab bar opens this guide at
-the section for the current tab; the <b>? Help</b> buttons beside the input
-files and the action buttons do the same for those.</p>
+<p>The round <b>?</b> button at the right end of the tab bar opens this guide at
+the section for the current tab; the round <b>?</b> buttons next to
+<i>Analyze several partitions</i> and next to <i>Auto-save report</i> do the
+same for the input files and the action buttons.</p>
 
 <a name="shortcuts"></a><h3>Keyboard shortcuts &mdash; the complete map</h3>
 <p>Every shortcut the application defines. The menus show the same keys next

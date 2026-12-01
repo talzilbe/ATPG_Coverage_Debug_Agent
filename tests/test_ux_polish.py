@@ -516,9 +516,23 @@ def test_tour_follows_the_tab_the_user_opens(window, demo_report):
 
 def test_help_buttons_say_help(window):
     from PySide6.QtWidgets import QToolButton
-    labels = [b.text() for b in window.findChildren(QToolButton)
-              if b.property("help_anchor") is not None]
-    assert labels and all(t == "? Help" for t in labels)
+    btns = [b for b in window.findChildren(QToolButton)
+            if b.property("help_anchor") is not None]
+    assert len(btns) >= 3
+    assert all(b.text() == "?" for b in btns)
+    assert all(b.toolTip().startswith("Help: ") for b in btns)
+
+
+def test_inline_help_badges_sit_before_the_stretch(window):
+    from PySide6.QtWidgets import QHBoxLayout, QToolButton
+    for anchor in ("inputs", "actions"):
+        btn = next(b for b in window.findChildren(QToolButton)
+                   if b.property("help_anchor") == anchor)
+        row = next(lay for lay in window.findChildren(QHBoxLayout)
+                   if lay.indexOf(btn) >= 0)
+        stretch = next(i for i in range(row.count())
+                       if row.itemAt(i).spacerItem() is not None)
+        assert row.indexOf(btn) < stretch, anchor
 
 
 def test_root_cause_sits_beside_the_class_column(window):

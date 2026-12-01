@@ -1,6 +1,13 @@
 {
-  "version": "0.4.3",
+  "version": "0.4.4",
   "releases": [
+    {
+      "version": "0.4.4",
+      "date": "2026-12-01",
+      "notes": [
+        "Help buttons are now small round ? badges placed next to what they explain (input files, action buttons, tab bar) instead of stacked at the right edge."
+      ]
+    },
     {
       "version": "0.4.3",
       "date": "2026-11-30",

@@ -861,9 +861,9 @@ class MainWindow(QMainWindow):
             "sets in one run. Not needed for a single design.")
         self.partitions_toggle.toggled.connect(self._set_partitions_visible)
         toggle_row.addWidget(self.partitions_toggle)
-        toggle_row.addStretch(1)
         toggle_row.addWidget(self._help_button(
             "inputs", "What each input box expects, and how they are checked"))
+        toggle_row.addStretch(1)
         inputs_layout.addLayout(toggle_row)
 
         # --- Partition queue (analyze several partitions together) ---
@@ -1005,9 +1005,9 @@ class MainWindow(QMainWindow):
             "netlist, e.g. my_design.v.gz \u2192 my_design_atpg_report).")
         self.autosave_check.toggled.connect(self._save_settings)
         btn_row.addWidget(self.autosave_check)
-        btn_row.addStretch(1)
         btn_row.addWidget(self._help_button(
             "actions", "What each of these buttons does"))
+        btn_row.addStretch(1)
         outer.addLayout(btn_row)
         self._set_export_enabled(False)
 
@@ -1042,7 +1042,11 @@ class MainWindow(QMainWindow):
         tab_help = self._help_button(
             "", "Open the User Guide at the section for this tab (F1 opens "
                 "it from the top)", slot=self.show_help_for_current_tab)
-        self.tabs.setCornerWidget(tab_help, Qt.TopRightCorner)
+        corner = QWidget()
+        corner_row = QHBoxLayout(corner)
+        corner_row.setContentsMargins(0, 0, 6, 0)
+        corner_row.addWidget(tab_help, 0, Qt.AlignVCenter)
+        self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
         self._summary_tab = self._build_summary_tab()
         self.tabs.addTab(self._summary_tab, "Summary")
         self.triage_panel = TriagePanel()
@@ -1405,11 +1409,18 @@ class MainWindow(QMainWindow):
         return self.logs_view
 
     def _help_button(self, anchor: str, tip: str, slot=None) -> QToolButton:
-        """A small "? Help" that opens the User Guide at *anchor*."""
+        """A small round "?" badge that opens the User Guide at *anchor*."""
         btn = QToolButton()
-        btn.setText("? Help")
-        btn.setAutoRaise(True)
-        btn.setToolTip(tip)
+        btn.setText("?")
+        btn.setFixedSize(20, 20)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setAccessibleName("Help")
+        theme.set_css(btn,
+            "QToolButton { border: 1px solid #0b5394; border-radius: 10px;"
+            " color: #0b5394; font-weight: bold; padding: 0; }"
+            "QToolButton:hover { background: #e8f1fb; }"
+            "QToolButton:pressed { background: #cfe2f3; }")
+        btn.setToolTip(f"Help: {tip}")
         btn.setProperty("help_anchor", anchor)
         btn.clicked.connect(slot or partial(self.show_help, anchor))
         return btn

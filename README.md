@@ -380,7 +380,7 @@ Then:
 6. Use **Export Markdown Report** / **Export CSV**, or **Open Report in
    Browser** for the full HTML document.
 
-The in-app **Help** (the **? Help** buttons, or `F1`) documents every tab and
+The in-app **Help** (the round **?** buttons, or `F1`) documents every tab and
 explains how each conclusion is reached.
 
 ### Comparing two runs
