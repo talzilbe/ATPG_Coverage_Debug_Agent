@@ -8,7 +8,10 @@ actions to take, and what the agent will look into. The full technical report
 Rendering choices are driven by the Qt rich-text engine, which displays the
 page inside the GUI: bars are nested tables with a coloured cell rather than
 CSS widths, and every colour is also inline so dark-mode adaptation and the
-browser both see the same thing.
+browser both see the same thing. Data cells carry HTML attributes rather
+than ``style=``: Qt drops the stylesheet's cell border from any ``<td>`` that
+has an inline style, which makes such cells look like they fell out of the
+table.
 """
 
 from __future__ import annotations
@@ -43,16 +46,45 @@ def _card(value: str, label: str) -> str:
             f"{label}</span></td>")
 
 
-def _bar(pct: float, max_pct: float) -> str:
-    share = 0 if max_pct <= 0 else max(2, int(round(100.0 * pct / max_pct)))
+def _bar(fill_pct: float) -> str:
+    """A horizontal bar filled to *fill_pct* of its full width."""
+    share = min(100, max(0, int(round(fill_pct))))
     rest = 100 - share
-    cells = (f"<td width='{share}%' bgcolor='{_BAR}' "
-             f"style='background:{_BAR}; padding:0; height:12px;'></td>")
+    cells = ""
+    if share > 0:
+        cells += (f"<td width='{share}%' bgcolor='{_BAR}' "
+                  f"style='background:{_BAR}; padding:0; height:12px;'></td>")
     if rest > 0:
         cells += (f"<td width='{rest}%' bgcolor='{_BAR_TRACK}' "
-                  f"style='background:{_BAR_TRACK}; padding:0;'></td>")
+                  f"style='background:{_BAR_TRACK}; padding:0; height:12px;'>"
+                  "</td>")
     return ("<table width='100%' cellspacing='0' cellpadding='0' "
             f"style='margin:0; border:none;'><tr>{cells}</tr></table>")
+
+
+def _share_of_loss(count: int, loss_count: int) -> float:
+    """*count* as a percentage of the coverage-loss population."""
+    if loss_count <= 0:
+        return 0.0
+    return min(100.0, 100.0 * count / loss_count)
+
+
+def _share_text(pct: float, count: int) -> str:
+    if count > 0 and pct < 1:
+        return "&lt;1%"
+    return f"{pct:.0f}%"
+
+
+def _share_cell(count: int, loss_count: int) -> str:
+    """Percentage text beside a bar whose full width is the whole loss."""
+    pct = _share_of_loss(count, loss_count)
+    fill = max(2.0, pct) if count > 0 else 0.0
+    return ("<table width='100%' cellspacing='0' cellpadding='0' "
+            "style='margin:0; border:none;'><tr>"
+            "<td width='44' align='right' style='padding:0 8px 0 0; "
+            "font-family:monospace; font-weight:bold;'>"
+            f"{_share_text(pct, count)}</td>"
+            f"<td style='padding:0;'>{_bar(fill)}</td></tr></table>")
 
 
 def _status(summary: ExecutiveSummary, links: bool) -> str:
@@ -98,7 +130,6 @@ def _categories(summary: ExecutiveSummary, links: bool) -> str:
     if not summary.categories:
         return _callout("ok", "<b>No coverage-loss categories</b> to act on in "
                               "this fault list.")
-    max_pct = max(c.pct for c in summary.categories) or 1.0
     rows = []
     for cat in summary.categories:
         label, css = _ACTIONABLE_BADGE.get(cat.actionable.lower(),
@@ -115,22 +146,25 @@ def _categories(summary: ExecutiveSummary, links: bool) -> str:
                      f" ({cat.top_block_share * 100:.0f}%)</span>")
         rows.append(
             "<tr>"
-            f"<td style='white-space:nowrap;'>{name}</td>"
-            f"<td>{_esc(cat.meaning)}{where}</td>"
-            f"<td class='num' style='text-align:right; white-space:nowrap;'>"
-            f"{cat.count:,}<br><span style='font-weight:normal; color:#555;'>"
-            f"{cat.pct:.1f}%</span></td>"
-            f"<td style='width:28%; min-width:120px;'>{_bar(cat.pct, max_pct)}"
-            f"</td>"
-            f"<td style='white-space:nowrap;'>{_badge(label, css)}</td>"
+            f"<td valign='top'>{name}</td>"
+            f"<td valign='top'>{_esc(cat.meaning)}{where}</td>"
+            f"<td class='num' align='right' valign='top'>{cat.count:,}</td>"
+            f"<td valign='top'>{_share_cell(cat.count, summary.loss_count)}"
+            "</td>"
+            f"<td valign='top'>{_badge(label, css)}</td>"
             "</tr>")
     return (
         "<h2>What is losing coverage</h2>"
         "<p>The largest coverage-loss categories, what each one means, and "
-        "whether this analysis found something a DFT engineer can change.</p>"
-        "<table><tr><th>Category</th><th>What it means</th>"
-        "<th style='text-align:right;'>Faults</th><th>Share</th>"
-        "<th>Verdict</th></tr>" + "".join(rows) + "</table>")
+        "whether this analysis found something a DFT engineer can change. "
+        f"<i>Share of the loss</i> is each category's part of the "
+        f"{summary.loss_count:,} coverage-loss faults.</p>"
+        "<table width='100%'><tr>"
+        "<th width='11%'>Category</th>"
+        "<th width='41%'>What it means</th>"
+        "<th width='8%' align='right'>Faults</th>"
+        "<th width='24%'>Share of the loss</th>"
+        "<th width='16%'>Verdict</th></tr>" + "".join(rows) + "</table>")
 
 
 def _hotspots(summary: ExecutiveSummary) -> str:
@@ -139,13 +173,19 @@ def _hotspots(summary: ExecutiveSummary) -> str:
     rows = "".join(
         f"<tr><td><code>{_esc(h.prefix)}</code></td>"
         f"<td>{_esc(h.subclass)}</td>"
-        f"<td class='num' style='text-align:right;'>{h.count:,}</td></tr>"
+        f"<td class='num' align='right'>{h.count:,}</td>"
+        f"<td class='num' align='right'>"
+        f"{_share_text(_share_of_loss(h.count, summary.loss_count), h.count)}"
+        "</td></tr>"
         for h in summary.hotspots)
     return ("<h2>Where the loss concentrates</h2>"
             "<p>Hierarchy blocks holding the most coverage-loss faults. A few "
             "blocks owning most of the loss is good news: the fix is local.</p>"
-            "<table><tr><th>Block</th><th>Category</th>"
-            "<th style='text-align:right;'>Faults</th></tr>"
+            "<table width='100%'><tr>"
+            "<th width='44%'>Block</th>"
+            "<th width='20%'>Category</th>"
+            "<th width='16%' align='right'>Faults</th>"
+            "<th width='20%' align='right'>Share of the loss</th></tr>"
             + rows + "</table>")
 
 

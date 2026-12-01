@@ -1044,8 +1044,9 @@ class MainWindow(QMainWindow):
                 "it from the top)", slot=self.show_help_for_current_tab)
         corner = QWidget()
         corner_row = QHBoxLayout(corner)
-        corner_row.setContentsMargins(0, 0, 6, 0)
-        corner_row.addWidget(tab_help, 0, Qt.AlignVCenter)
+        # Top-aligned so the badge clears the tab bar's bottom border.
+        corner_row.setContentsMargins(0, 2, 6, 0)
+        corner_row.addWidget(tab_help, 0, Qt.AlignTop)
         self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
         self._summary_tab = self._build_summary_tab()
         self.tabs.addTab(self._summary_tab, "Summary")

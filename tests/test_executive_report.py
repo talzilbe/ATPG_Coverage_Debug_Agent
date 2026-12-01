@@ -130,6 +130,39 @@ def test_the_page_has_the_sections_a_manager_needs(demo_run):
     assert "bgcolor=" in html
 
 
+def test_the_share_column_is_a_percentage_of_the_loss(demo_run):
+    """One denominator per row: the headline coverage-loss count."""
+    import re
+    report, _, _ = demo_run
+    fin = report.executive
+    html = build_executive_html(fin)
+    assert "Share of the loss" in html
+    assert f"{fin.loss_count:,} coverage-loss faults" in html
+    for cat in fin.categories:
+        expected = round(100.0 * cat.count / fin.loss_count)
+        assert f"{expected}%</td>" in html
+        # The old "% of all faults" figure no longer sits under the count.
+        assert f"{cat.pct:.1f}%" not in html
+    shares = [int(m) for m in re.findall(r">(\d+)%</td>", html)]
+    assert shares and sum(shares[:len(fin.categories)]) <= 100
+
+
+def test_data_cells_carry_no_inline_style(demo_run):
+    """Qt drops the cell border from any <td style=...>: the value then looks
+    as if it had fallen out of the table."""
+    import re
+    report, _, _ = demo_run
+    html = build_executive_html(report.executive)
+    for section in ("What is losing coverage", "Where the loss concentrates"):
+        start = html.index(section)
+        end = html.find("<h2>", start)
+        table = html[start:end if end > 0 else None]
+        # Only the nested bar tables (no class, no border) may style cells.
+        outer_cells = re.findall(r"<td(?![^>]*padding:0)[^>]*>", table)
+        assert outer_cells
+        assert not any("style=" in c for c in outer_cells), outer_cells
+
+
 def test_the_in_app_page_links_to_the_gui_and_the_export_does_not(demo_run):
     report, _, _ = demo_run
     inside = build_executive_html(report.executive, links=True)

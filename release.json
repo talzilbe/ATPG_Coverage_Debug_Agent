@@ -1,6 +1,15 @@
 {
-  "version": "0.4.4",
+  "version": "0.4.5",
   "releases": [
+    {
+      "version": "0.4.5",
+      "date": "2026-12-01",
+      "notes": [
+        "Executive summary: every value now sits inside its table cell (the Faults, Share and Verdict columns no longer float outside the grid, in both themes).",
+        "Executive summary: the Share column is now 'Share of the loss' - a percentage of the coverage-loss faults with a bar whose full width is the whole loss; the hierarchy table shows the same share.",
+        "The round ? help badge next to the tabs no longer touches the tab bar's bottom line."
+      ]
+    },
     {
       "version": "0.4.4",
       "date": "2026-12-01",

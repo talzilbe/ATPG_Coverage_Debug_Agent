@@ -256,7 +256,9 @@ Skills</b> are advanced tabs, hidden until you open them from the
 <b>Analyze</b> &mdash; as soon as the fault list is read, before the netlist
 is &mdash; the Summary tab shows a one-page view for a reader who wants the
 picture rather than the evidence: the headline coverage numbers, the loss
-categories in plain words with a share bar and a verdict, the hierarchy
+categories in plain words with a verdict and their <i>share of the loss</i>
+(the category's percentage of the coverage-loss faults, so the shares of
+all categories add up to at most 100%), the hierarchy
 blocks holding the most loss, the first actions in one sentence each (the
 exact tool commands stay on the Fix Plan), and what Agent Smith will dig
 into. It is marked <b>Preliminary</b> until the netlist stages finish, then
