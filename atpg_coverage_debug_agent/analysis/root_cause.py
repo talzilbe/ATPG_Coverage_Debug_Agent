@@ -60,7 +60,8 @@ class RootCauseEngine:
         # Index constraints by normalised signal for quick lookup.
         self._constraint_index: Dict[str, List[ConstraintRecord]] = {}
         for c in constraints:
-            if c.normalized_signal:
+            # One that held in only some ATPG phases blocked no final fault.
+            if c.normalized_signal and c.all_phases:
                 self._constraint_index.setdefault(
                     c.normalized_signal, []).append(c)
         # Secondary index keyed on the LEAF name of each constrained signal.
@@ -140,9 +141,11 @@ class RootCauseEngine:
         if constraint_hits:
             result.constraint_related = True
             for c in constraint_hits:
+                applied = (f" Applied value {c.value}; set by {c.origin}."
+                           if c.origin else "")
                 result.observed_facts.append(
                     f"Constraint (line {c.line_number}, kind={c.kind}) on "
-                    f"signal '{c.signal}'."
+                    f"signal '{c.signal}'.{applied}"
                 )
         scan_boundary = self._scan_boundary(module, inst, result)
         result.scan_boundary_involved = scan_boundary
@@ -270,12 +273,12 @@ class RootCauseEngine:
                                  or norm_sig.split("/")[-1] == target.split("/")[-1]):
                     hits.extend(self._constraint_index[norm_sig])
                     break
-        # De-duplicate by line number.
+        # De-duplicate by source line.
         seen = set()
         unique = []
         for h in hits:
-            if h.line_number not in seen:
-                seen.add(h.line_number)
+            if (h.source_file, h.line_number) not in seen:
+                seen.add((h.source_file, h.line_number))
                 unique.append(h)
         return unique
 

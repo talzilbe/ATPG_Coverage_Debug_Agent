@@ -201,7 +201,7 @@ def build_report(netlist: VerilogNetlist, faults: List[FaultRecord],
                  config: Optional[AnalysisConfig] = None,
                  faults_path: str = "",
                  fault_list_candidates=None,
-                 cache=None) -> AnalysisReport:
+                 cache=None, locate=None) -> AnalysisReport:
     """Run the full analysis pipeline and return an :class:`AnalysisReport`.
 
     Args:
@@ -217,6 +217,8 @@ def build_report(netlist: VerilogNetlist, faults: List[FaultRecord],
         fault_list_candidates: Sibling fault lists found beside it.
         cache: Optional ``AnalysisCache``; constraint-independent results
             (mappings, tie drivers, site profiles) are reused from it.
+        locate: Optional ``callable(connectivity, mapper)`` that places
+            constraints naming an internal pin before any fault is matched.
 
     Returns:
         A populated :class:`AnalysisReport`.
@@ -233,6 +235,8 @@ def build_report(netlist: VerilogNetlist, faults: List[FaultRecord],
 
     connectivity = ConnectivityModel(netlist)
     mapper = FaultMapper(connectivity, cache=cache)
+    if locate is not None:
+        locate(connectivity, mapper)
     engine = RootCauseEngine(connectivity, mapper, constraints)
 
     loss_faults = [f for f in faults if f.is_coverage_loss]

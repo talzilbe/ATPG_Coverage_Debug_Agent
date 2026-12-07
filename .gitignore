@@ -26,12 +26,13 @@ copilot-home/
 # Not ours to publish, and overwritten on every reinstall.
 SageAGENT/
 
-# Launch profiles. The TTLC profile is published so a fresh clone can launch
-# the viewer with only small adjustments; any other profile added here stays
-# local. Prefer $ATPG_TOOL_PROFILES or the GUI's "Load profile…" (which copies
-# into ~/.atpg_debug_agent/profiles) for site profiles you do not want here.
+# Launch profiles. The TTLC and HML profiles are published so a fresh clone can
+# launch the viewer with only small adjustments; any other profile added here
+# stays local. Prefer $ATPG_TOOL_PROFILES or the GUI's "Load profile…" (which
+# copies into ~/.atpg_debug_agent/profiles) for site profiles you do not want here.
 profiles/*.json
 !profiles/ttlc.json
+!profiles/hml.json
 
 # Scratch workareas left behind by the vendor-tool setup wrapper.
 TTLC_test/

@@ -20,6 +20,8 @@ class Shortcut:
 SHORTCUTS: List[Shortcut] = [
     Shortcut("analyze", "Ctrl+R", "Analyze the inputs (\u25b6 Analyze)"),
     Shortcut("cancel", "Esc", "Cancel the running analysis"),
+    Shortcut("open_run", "Ctrl+Shift+O",
+             "Open an ATPG run folder and fill the inputs from it"),
     Shortcut("load_report", "Ctrl+O", "Load a saved report"),
     Shortcut("save_report", "Ctrl+S", "Save the report (JSON)"),
     Shortcut("export_md", "Ctrl+E", "Export the Markdown report"),

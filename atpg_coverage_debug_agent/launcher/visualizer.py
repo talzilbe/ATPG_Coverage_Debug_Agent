@@ -25,6 +25,8 @@ terminal is a list, never a command string, so no shell parses it.
 from __future__ import annotations
 
 import datetime
+import fnmatch
+import glob
 import json
 import os
 import re
@@ -39,7 +41,10 @@ from .live_session import (
     PORT_FILE, TOKEN_FILE, InspectAction, build_listener_tcl, local_addresses,
     new_token,
 )
-from .profiles import FAULT_PLACEHOLDER, STUCK_PLACEHOLDER, ToolProfile
+from .profiles import (
+    FAULT_PLACEHOLDER, KIND_DIR, KIND_REPLAY, KIND_STATIC, PHASE_PLACEHOLDER,
+    RUN_DIR_PLACEHOLDER, STUCK_PLACEHOLDER, LoadCommand, ToolProfile,
+)
 from .terminals import TerminalSpec, display_available, find_terminal
 
 #: Characters that would break out of a Tcl brace-quoted word.
@@ -66,6 +71,12 @@ _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 #: A stuck-at value, as it appears in a fault list.
 _STUCK_RE = re.compile(r"^[01]$")
+
+#: One word of a tool command taken from a profile.
+_COMMAND_WORD_RE = re.compile(r"^[A-Za-z0-9_:.-]+$")
+
+#: How far above a run directory the workarea's setup record is looked for.
+MAX_WARD_LEVELS = 10
 
 DOFILE_NAME = "visualizer.dofile"
 TESSENT_SCRIPT_NAME = "tessent_launch.csh"
@@ -198,6 +209,14 @@ class VisualizerInputs:
     extra_commands: List[str] = field(default_factory=list)
     #: Run the tool on a Netbatch machine instead of this host.
     heavy: bool = False
+    #: Setup wrapper recorded by the workarea; "" uses the profile's.
+    setup_executable: str = ""
+    #: ATPG run directory the paths came from; static commands may name it.
+    run_dir: str = ""
+    #: ATPG phase the phase-specific files were taken from.
+    phase: str = ""
+    #: The profile's per-launch options; a missing key uses its default.
+    options: Dict[str, bool] = field(default_factory=dict)
 
     def as_dict(self) -> Dict[str, object]:
         return {
@@ -208,6 +227,10 @@ class VisualizerInputs:
             "paths": dict(self.paths),
             "extra_commands": list(self.extra_commands),
             "heavy": self.heavy,
+            "setup_executable": self.setup_executable,
+            "run_dir": self.run_dir,
+            "phase": self.phase,
+            "options": dict(self.options),
         }
 
     @classmethod
@@ -222,6 +245,11 @@ class VisualizerInputs:
             paths=paths,
             extra_commands=[str(c) for c in extra],
             heavy=bool(data.get("heavy", False)),
+            setup_executable=str(data.get("setup_executable", "")),
+            run_dir=str(data.get("run_dir", "")),
+            phase=str(data.get("phase", "")),
+            options={str(k): bool(v)
+                     for k, v in dict(data.get("options") or {}).items()},
         )
 
 
@@ -351,6 +379,126 @@ def setup_mismatches(profile: ToolProfile, inputs: VisualizerInputs,
             "right setup or from a plain shell."]
 
 
+# ---------------------------------------------------------------------------
+# The setup a workarea recorded for itself
+# ---------------------------------------------------------------------------
+@dataclass
+class WardSetup:
+    """The project setup a workarea was created with, read from its record."""
+
+    #: The record file.
+    path: str
+    proj: str = ""
+    cfg: str = ""
+    #: The recorded wrapper, or "" when it may not be used (see ``note``).
+    executable: str = ""
+    note: str = ""
+
+
+def same_tool_family(path: str, reference: str) -> bool:
+    """True when *path* is *reference* or another version of the same tool.
+
+    The two must have the same name and depth and differ in at most one
+    directory (the version), so a record cannot point the launch at an
+    arbitrary program.
+    """
+    a = os.path.normpath(path or "").split(os.sep)
+    b = os.path.normpath(reference or "").split(os.sep)
+    if not path or not reference or len(a) != len(b) or a[-1] != b[-1]:
+        return False
+    return sum(1 for x, y in zip(a, b) if x != y) <= 1
+
+
+def _setup_record(profile: ToolProfile, folder: str) -> Tuple[str, List[str]]:
+    """(record file, its command line as words) at or above *folder*."""
+    name = profile.psetup.reopen_file
+    folder = (folder or "").strip()
+    if not name or os.sep in name or not folder:
+        return "", []
+    current = os.path.abspath(folder)
+    for _ in range(MAX_WARD_LEVELS + 1):
+        candidate = os.path.join(current, name)
+        if os.path.isfile(candidate):
+            try:
+                with open(candidate, "r", encoding="utf-8",
+                          errors="replace") as handle:
+                    lines = [ln.strip() for ln in handle.read(65536).splitlines()]
+            except OSError:
+                return "", []
+            line = next((ln for ln in lines if ln and not ln.startswith("#")), "")
+            try:
+                words = shlex.split(line)
+            except ValueError:
+                words = line.split()
+            return candidate, words
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return "", []
+
+
+def read_ward_setup(profile: ToolProfile, folder: str) -> Optional[WardSetup]:
+    """The setup recorded by the workarea *folder* belongs to, or None.
+
+    The project and config are taken as recorded. The wrapper is taken only
+    when it exists and is another version of the profile's own wrapper.
+    """
+    path, words = _setup_record(profile, folder)
+    if not words:
+        return None
+    psetup = profile.psetup
+    setup = WardSetup(path=path)
+    for attr, flag in (("proj", psetup.proj_flag), ("cfg", psetup.cfg_flag)):
+        value = _flag_value(words, flag)
+        if value and _TOKEN_RE.match(value):
+            setattr(setup, attr, value)
+    if not setup.proj:
+        return None
+    recorded = words[0]
+    if recorded == psetup.executable:
+        setup.executable = recorded
+    elif not same_tool_family(recorded, psetup.executable):
+        setup.note = (f"the setup wrapper recorded there ({recorded}) is not a "
+                      "version of the profile's, so the profile's is used")
+    elif not (os.path.isfile(recorded) and os.access(recorded, os.X_OK)):
+        setup.note = (f"the setup wrapper recorded there ({recorded}) is not "
+                      "available, so the profile's is used")
+    else:
+        setup.executable = recorded
+    return setup
+
+
+def match_profile(profiles: Sequence[ToolProfile], folder: str,
+                  ) -> Optional[ToolProfile]:
+    """The profile whose project the workarea of *folder* was set up for."""
+    for profile in profiles:
+        patterns = profile.psetup.proj_match
+        if not patterns or profile.is_template:
+            continue
+        _path, words = _setup_record(profile, folder)
+        proj = _flag_value(words, profile.psetup.proj_flag) if words else ""
+        if proj and any(fnmatch.fnmatchcase(proj, p) for p in patterns):
+            return profile
+    return None
+
+
+def setup_executable(profile: ToolProfile, inputs: VisualizerInputs) -> str:
+    """The setup wrapper this launch enters: the workarea's, else the profile's."""
+    own = profile.psetup.executable
+    recorded = (inputs.setup_executable or "").strip()
+    if not recorded or recorded == own:
+        if not own:
+            raise LaunchInputError(
+                f"profile '{profile.title}' does not name a project-setup executable")
+        return own
+    if not same_tool_family(recorded, own):
+        raise LaunchInputError(
+            f"the workarea's setup wrapper ({recorded}) is not a version of "
+            f"the one profile '{profile.title}' names ({own or 'none'})")
+    return recorded
+
+
 def _effective_env(profile: ToolProfile, inputs: VisualizerInputs) -> Dict[str, str]:
     env = dict(profile.environment)
     licence = validate_licence(inputs.licence_server)
@@ -364,13 +512,85 @@ def _effective_env(profile: ToolProfile, inputs: VisualizerInputs) -> Dict[str, 
     return validate_env(env)
 
 
+def option_enabled(profile: ToolProfile, inputs: VisualizerInputs,
+                   key: str) -> bool:
+    """Whether the per-launch option *key* is on for this launch."""
+    if key in inputs.options:
+        return bool(inputs.options[key])
+    return bool(profile.option_defaults().get(key, False))
+
+
+def active_load_entries(profile: ToolProfile, inputs: VisualizerInputs,
+                        ) -> List[LoadCommand]:
+    """The load commands this launch runs: those not switched off by an option."""
+    return [entry for entry in profile.commands.load
+            if not entry.option or option_enabled(profile, inputs, entry.option)]
+
+
+def _load_path(entry: LoadCommand, raw: str) -> str:
+    return validate_fs_path(raw, entry.label or entry.key,
+                            must_be_dir=entry.kind == KIND_DIR)
+
+
+def _static_command(entry: LoadCommand, inputs: VisualizerInputs) -> str:
+    text = entry.command
+    if RUN_DIR_PLACEHOLDER in text:
+        label = entry.label or entry.key
+        run_dir = (inputs.run_dir or "").strip()
+        if not run_dir:
+            raise LaunchInputError(
+                f"{label} needs the ATPG run directory; enter it under "
+                "'Run directory'")
+        run_dir = validate_fs_path(run_dir, "Run directory", must_be_dir=True)
+        # The path is not brace-quoted here, so nothing Tcl reads may be in it.
+        _reject_chars(run_dir, "[] \"", "Run directory")
+        text = text.replace(RUN_DIR_PLACEHOLDER, run_dir)
+    return " ".join([text, *entry.switches])
+
+
+def _replay_command(entry: LoadCommand, path: str) -> str:
+    """Tcl that re-runs one command of a dofile the run left behind.
+
+    The file is read inside the tool: the first line matching the entry's
+    pattern supplies the command's last argument, passed as one list element
+    so nothing in it is evaluated. The value never reaches this application.
+    """
+    label = entry.label or entry.key
+    words = entry.command.split()
+    if not words or not all(_COMMAND_WORD_RE.match(w) for w in words):
+        raise LaunchInputError(
+            f"{label}: the command '{entry.command}' is not plain words")
+    pattern = entry.pattern
+    _reject_chars(pattern, "{}\n\r\0", f"{label} pattern")
+    if not pattern or pattern.endswith("\\"):
+        raise LaunchInputError(f"{label}: the pattern cannot be quoted for Tcl")
+    return "\n".join([
+        "apply {{path pattern words} {",
+        "    set fh [open $path r]",
+        "    set found 0",
+        "    while {[gets $fh line] >= 0} {",
+        "        if {[regexp -- $pattern $line -> value]} { set found 1; break }",
+        "    }",
+        "    close $fh",
+        "    if {$found} {",
+        "        uplevel #0 [linsert $words end $value]",
+        "    } else {",
+        "        puts \"// no [lindex $words 0] line found in $path\"",
+        "    }",
+        "}} " + quote_tcl(path) + " {" + pattern + "} {" + " ".join(words) + "}",
+    ])
+
+
 def build_commands(profile: ToolProfile, inputs: VisualizerInputs,
                    extra_commands: Sequence[str] = ()) -> List[str]:
     """Return the ordered tool commands for this launch."""
     commands: List[str] = []
     if profile.commands.context:
         commands.append(profile.commands.context)
-    for entry in profile.commands.load:
+    for entry in active_load_entries(profile, inputs):
+        if entry.kind == KIND_STATIC:
+            commands.append(_static_command(entry, inputs))
+            continue
         raw = (inputs.paths.get(entry.key) or "").strip()
         if not raw:
             if entry.required:
@@ -378,7 +598,10 @@ def build_commands(profile: ToolProfile, inputs: VisualizerInputs,
                     f"{entry.label or entry.key} is required by profile "
                     f"'{profile.title}' (command '{entry.command}')")
             continue
-        path = validate_fs_path(raw, entry.label or entry.key)
+        path = _load_path(entry, raw)
+        if entry.kind == KIND_REPLAY:
+            commands.append(_replay_command(entry, path))
+            continue
         parts = [entry.command, quote_tcl(path)]
         parts.extend(entry.switches)
         commands.append(" ".join(parts))
@@ -468,10 +691,8 @@ def build_psetup_script(profile: ToolProfile, inputs: VisualizerInputs,
         run_line = quote_shell(inner)
         failure = "The launch script exited with status $rc."
     else:
-        if not psetup.executable:
-            raise LaunchInputError(
-                f"profile '{profile.title}' does not name a project-setup executable")
-        exe = validate_fs_path(psetup.executable, "Project setup executable")
+        exe = validate_fs_path(setup_executable(profile, inputs),
+                               "Project setup executable")
         proj = validate_token(inputs.proj or psetup.proj, "Project (-proj)")
         cfg = validate_token(inputs.cfg or psetup.cfg, "Config (-cfg)",
                              required=False)
@@ -688,6 +909,9 @@ def write_launch_bundle(profile: ToolProfile, inputs: VisualizerInputs,
             "the repository (its executables are /path/to/... placeholders). "
             "Select a site profile, or copy the template to <site>.json in the "
             "profiles directory and fill in the real paths.")
+    if inputs.heavy and not profile.heavy_enabled:
+        raise LaunchInputError(
+            f"profile '{profile.title}' does not offer the Netbatch launch")
     active = detect_active_setup(profile, environ)
     if dest_dir is None:
         if inputs.heavy:
@@ -808,16 +1032,57 @@ def signal_inspect_actions(profile: ToolProfile) -> List[InspectAction]:
     return [InspectAction.from_dict(d) for d in profile.commands.signal_inspect]
 
 
+def run_phase(profile: ToolProfile, phase: str = "") -> str:
+    """The ATPG phase a ``{phase}`` glob is filled with."""
+    return (phase or "").strip() or profile.phases.default
+
+
+def phases_in_run(profile: ToolProfile, run_dir: str) -> List[str]:
+    """The ATPG phases an ATPG run directory holds, by the profile's pattern."""
+    spec = profile.phases
+    run_dir = (run_dir or "").strip()
+    if not spec.glob or not spec.regex or not os.path.isdir(run_dir):
+        return []
+    try:
+        regex = re.compile(spec.regex)
+    except re.error:
+        return []
+    found: List[str] = []
+    for path in sorted(glob.glob(os.path.join(glob.escape(run_dir), spec.glob))):
+        match = regex.search(os.path.basename(path))
+        if match and match.groups() and match.group(1) not in found:
+            found.append(match.group(1))
+    return found
+
+
+def _pick_match(entry: LoadCommand, matches: Sequence[str]) -> Tuple[str, int]:
+    """(the match to use, how many distinct files were equally good)."""
+    # Two names of one file are one match; the real file's name is kept.
+    by_real: Dict[str, str] = {}
+    for match in matches:
+        real = os.path.realpath(match)
+        kept = by_real.get(real)
+        if kept is None or (os.path.islink(kept) and not os.path.islink(match)):
+            by_real[real] = match
+    unique = sorted(by_real.values())
+    for fragment in entry.prefer:
+        wanted = [m for m in unique if fragment in os.path.basename(m)]
+        if wanted:
+            return wanted[0], len(wanted)
+    return unique[0], len(unique)
+
+
 def derive_paths_from_run_dir(profile: ToolProfile, run_dir: str,
+                              phase: str = "",
+                              options: Optional[Mapping[str, bool]] = None,
                               ) -> Tuple[Dict[str, str], List[str]]:
     """Auto-fill the design paths from an ATPG run directory.
 
     Returns the paths that were found and a warning for every load command that
     matched nothing or matched several files.  An ambiguous match is reported
-    and the first candidate offered -- never silently chosen.
+    and the first candidate offered -- never silently chosen.  Commands an
+    option switches off are left alone.
     """
-    import glob
-
     warnings: List[str] = []
     found: Dict[str, str] = {}
     run_dir = (run_dir or "").strip()
@@ -826,23 +1091,46 @@ def derive_paths_from_run_dir(profile: ToolProfile, run_dir: str,
     if not os.path.isdir(run_dir):
         return found, [f"Run directory does not exist: {run_dir}"]
 
-    for entry in profile.commands.load:
-        if not entry.run_dir_glob:
-            warnings.append(
-                f"{entry.label or entry.key}: this profile defines no run-directory "
-                f"pattern, so it must be set by hand.")
+    inputs = VisualizerInputs(options=dict(options or {}))
+    phase = run_phase(profile, phase)
+    for entry in active_load_entries(profile, inputs):
+        if not entry.takes_path:
             continue
-        pattern = os.path.join(run_dir, entry.run_dir_glob)
-        matches = sorted(glob.glob(pattern))
-        matches = [m for m in matches if os.path.isfile(m)]
+        label = entry.label or entry.key
+        exists = os.path.isdir if entry.kind == KIND_DIR else os.path.isfile
+        if not entry.run_dir_globs:
+            if entry.default:
+                if exists(entry.default):
+                    found[entry.key] = entry.default
+                else:
+                    warnings.append(f"{label}: {entry.default} does not exist")
+            else:
+                warnings.append(
+                    f"{label}: this profile defines no run-directory "
+                    f"pattern, so it must be set by hand.")
+            continue
+        pattern = ""
+        matches: List[str] = []
+        for candidate in entry.run_dir_globs:
+            pattern = os.path.join(
+                glob.escape(run_dir), candidate.replace(PHASE_PLACEHOLDER, phase))
+            matches = [m for m in sorted(glob.glob(pattern)) if exists(m)
+                       and not any(fnmatch.fnmatch(os.path.basename(m), x)
+                                   for x in entry.exclude)]
+            if matches:
+                break
         if not matches:
-            warnings.append(
-                f"{entry.label or entry.key}: nothing matched {pattern}")
+            if entry.default and exists(entry.default):
+                found[entry.key] = entry.default
+                continue
+            tried = os.path.join(run_dir, entry.run_dir_globs[0].replace(
+                PHASE_PLACEHOLDER, phase))
+            warnings.append(f"{label}: nothing matched {tried}")
             continue
-        found[entry.key] = matches[0]
-        if len(matches) > 1:
+        found[entry.key], count = _pick_match(entry, matches)
+        if count > 1:
             warnings.append(
-                f"{entry.label or entry.key}: {len(matches)} files matched "
+                f"{label}: {count} files matched "
                 f"{pattern}; using the first one -- check it is the right one.")
     return found, warnings
 
@@ -859,8 +1147,6 @@ def guess_run_dir(profile: ToolProfile, faults_path: str) -> str:
     ancestor in which the other design files are found; otherwise the fault
     list's own directory. ``""`` when there is no fault list.
     """
-    import fnmatch
-
     faults_path = os.path.abspath((faults_path or "").strip()) \
         if (faults_path or "").strip() else ""
     if not faults_path:
@@ -873,19 +1159,23 @@ def guess_run_dir(profile: ToolProfile, faults_path: str) -> str:
         if parent == current:
             break
         current = parent
+
+    def any_phase(pattern: str) -> str:
+        return pattern.replace(PHASE_PLACEHOLDER, "*")
+
     entry = next((e for e in profile.commands.load if e.key == "faults"), None)
-    if entry is not None and entry.run_dir_glob:
+    if entry is not None:
         for candidate in ancestors:
             rel = os.path.relpath(faults_path, candidate)
-            if fnmatch.fnmatch(rel, entry.run_dir_glob):
+            if any(fnmatch.fnmatch(rel, any_phase(g))
+                   for g in entry.run_dir_globs):
                 return candidate
     others = [e for e in profile.commands.load
-              if e.key != "faults" and e.run_dir_glob]
+              if e.key != "faults" and e.run_dir_globs and not e.option]
     if others:
-        import glob
         for candidate in ancestors:
-            if any(glob.glob(os.path.join(candidate, e.run_dir_glob))
-                   for e in others):
+            if any(glob.glob(os.path.join(glob.escape(candidate), any_phase(g)))
+                   for e in others for g in e.run_dir_globs):
                 return candidate
     return ancestors[0]
 
@@ -925,7 +1215,11 @@ def describe_chain(profile: ToolProfile, inputs: VisualizerInputs,
         steps.append(f"# already inside project setup ({active.describe()}); "
                      f"{os.path.basename(psetup.executable) or 'setup'} is not run again")
     else:
-        setup = f"{psetup.executable} {psetup.proj_flag} {proj}"
+        try:
+            wrapper = setup_executable(profile, inputs)
+        except LaunchInputError:
+            wrapper = psetup.executable
+        setup = f"{wrapper} {psetup.proj_flag} {proj}"
         if cfg:
             setup += f" {psetup.cfg_flag} {cfg}"
         if inputs.ward.strip():
@@ -958,8 +1252,9 @@ def missing_inputs(profile: ToolProfile, inputs: VisualizerInputs,
     if (not (inputs.proj or profile.psetup.proj).strip()
             and detect_active_setup(profile, environ) is None):
         missing.append("Project (-proj)")
-    for entry in profile.commands.load:
-        if entry.required and not (inputs.paths.get(entry.key) or "").strip():
+    for entry in active_load_entries(profile, inputs):
+        if (entry.takes_path and entry.required
+                and not (inputs.paths.get(entry.key) or "").strip()):
             missing.append(entry.label or entry.key)
     return missing
 
@@ -996,7 +1291,11 @@ def launch_health(profile: ToolProfile, inputs: VisualizerInputs,
         checks.append(HealthCheck(
             "Profile", False, "the shipped template has placeholder executables"))
     active = detect_active_setup(profile, environ)
-    psetup = profile.psetup.executable
+    try:
+        psetup = setup_executable(profile, inputs)
+        psetup_error = ""
+    except LaunchInputError as exc:
+        psetup, psetup_error = "", str(exc)
     if active is not None:
         checks.append(HealthCheck(
             "Project setup", True,
@@ -1004,6 +1303,8 @@ def launch_health(profile: ToolProfile, inputs: VisualizerInputs,
         for warning in setup_mismatches(profile, inputs, active):
             checks.append(HealthCheck(
                 "Project setup matches the form", False, warning, blocking=False))
+    elif psetup_error and (inputs.setup_executable or "").strip():
+        checks.append(HealthCheck("Project setup wrapper", False, psetup_error))
     elif psetup:
         ok = os.path.isfile(psetup) and os.access(psetup, os.X_OK)
         checks.append(HealthCheck(
@@ -1051,15 +1352,22 @@ def launch_health(profile: ToolProfile, inputs: VisualizerInputs,
         checks.append(HealthCheck("Licence server", False, str(exc)))
     if (not (inputs.proj or profile.psetup.proj).strip()) and active is None:
         checks.append(HealthCheck("Project (-proj)", False, "required"))
-    for entry in profile.commands.load:
+    for entry in active_load_entries(profile, inputs):
         label = entry.label or entry.key
+        if entry.kind == KIND_STATIC:
+            if RUN_DIR_PLACEHOLDER in entry.command:
+                try:
+                    _static_command(entry, inputs)
+                except LaunchInputError as exc:
+                    checks.append(HealthCheck(label, False, str(exc)))
+            continue
         raw = (inputs.paths.get(entry.key) or "").strip()
         if not raw:
             if entry.required:
                 checks.append(HealthCheck(label, False, "required"))
             continue
         try:
-            validate_fs_path(raw, label)
+            _load_path(entry, raw)
             checks.append(HealthCheck(label, True, raw))
         except LaunchInputError as exc:
             checks.append(HealthCheck(label, False, str(exc)))
@@ -1069,7 +1377,8 @@ def launch_health(profile: ToolProfile, inputs: VisualizerInputs,
 def iter_load_entries(profile: ToolProfile) -> Iterable[Tuple[str, str, bool]]:
     """(key, label, required) for each load command, for building a form."""
     for entry in profile.commands.load:
-        yield entry.key, entry.label or entry.key, entry.required
+        if entry.takes_path:
+            yield entry.key, entry.label or entry.key, entry.required
 
 
 # ---------------------------------------------------------------------------

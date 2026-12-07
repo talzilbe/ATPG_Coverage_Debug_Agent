@@ -81,15 +81,17 @@ class FaultListCandidate:
         return os.path.basename(self.path)
 
     @property
-    def rank(self) -> Tuple[int, int, float, int]:
+    def rank(self) -> Tuple[int, int, int, float, int]:
         """Sort key, best last.
 
         A name that spells out the final/disposition list wins; otherwise the
-        latest phase wins; ties break on modification time and then size. Size
-        is last so that two copies of the same list pick deterministically.
+        latest phase wins. Of two formats of the same list the MTFI one wins,
+        since it carries the fault subclasses. Ties break on modification time
+        and then size, so two copies of the same list pick deterministically.
         """
         return (1 if self.named_post_disposition else 0,
                 self.phase if self.phase is not None else -1,
+                1 if ".mtfi" in self.name.lower() else 0,
                 self.mtime, self.size)
 
     def as_dict(self) -> Dict[str, Any]:

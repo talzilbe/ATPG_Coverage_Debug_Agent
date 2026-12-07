@@ -250,6 +250,8 @@ class Attributor:
             self._by_name.setdefault(name, key)
 
         for record in constraints or ():
+            if not getattr(record, "all_phases", True):
+                continue
             signal = getattr(record, "normalized_signal", None) or \
                 getattr(record, "signal", None)
             if not signal:

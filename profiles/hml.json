@@ -1,0 +1,193 @@
+{
+  "name": "hml",
+  "display_name": "HML",
+  "description": "Tessent Visualizer for HML, entered through the Cheetah project setup (cth_psetup). The project, config and setup version are taken from the workarea of the run you open; the values below are the fallback. The session reloads a closed SAGE run: tool database, ICL, PDL, flat model and fault list, with the patterns and the team debug procedures as options.",
+  "shell": "/bin/tcsh",
+  "psetup": {
+    "executable": "/nfs/site/proj/hdk/pu_tu/prd/liteinfra/2.4.p01/commonFlow/bin/cth_psetup",
+    "proj": "hml/TS2026.7_hml_iter.7",
+    "cfg": "hmlc78a0.cth",
+    "proj_flag": "-proj",
+    "cfg_flag": "-cfg",
+    "ward_flag": "-ward",
+    "command_flag": "-x",
+    "extra_args": [],
+    "active_env": ["CTH_SESSION_ID", "CTH_ENV_INDICATOR"],
+    "setup_cmd_env": "CTH_SETUP_CMD",
+    "ward_env": "WORKAREA",
+    "reopen_file": "sd.reopen",
+    "proj_match": ["hml/*"]
+  },
+  "environment": {
+    "SALT_LICENSE_SERVER": "1717@mentor14p.elic.intel.com:1717@mentor06p.elic.intel.com:1717@mentor37p.elic.intel.com:1717@mentor48p.elic.intel.com"
+  },
+  "tool": {
+    "executable": "/p/hdk/cad/tessent/2026.2/bin/tessent",
+    "shell_flag": "-shell",
+    "dofile_flag": "-dofile",
+    "logfile_flag": "-logfile",
+    "replace_flag": "-replace",
+    "extra_args": []
+  },
+  "heavy_enabled": false,
+  "phases": {
+    "default": "ph1",
+    "glob": "tsdb_outdir/logic_test_cores/*.logic_test_core",
+    "regex": "_(ph[0-9]+|dbg|chain)\\.logic_test_core$"
+  },
+  "options": [
+    {
+      "key": "patterns",
+      "label": "Load the patterns of the phase",
+      "tooltip": "Also read the pattern database of the chosen ATPG phase (read_patterns). Loading takes longer."
+    },
+    {
+      "key": "debug_procs",
+      "label": "Load the team debug procedures (check_scannable, show_path, ...)",
+      "tooltip": "Source the DFX team's ATPG debug procedures after the design is loaded. The first time on a run this analyses the clock drivers, which can take a while; the result is cached in the run's debug folder."
+    }
+  ],
+  "commands": {
+    "context": "set_context patterns -scan",
+    "load": [
+      {
+        "key": "tsdb",
+        "kind": "dir",
+        "command": "open_tsdb",
+        "label": "Tool database (TSDB)",
+        "required": true,
+        "run_dir_glob": "tsdb_outdir"
+      },
+      {
+        "key": "access",
+        "kind": "replay",
+        "command": "set_access_code -code",
+        "label": "Run reload dofile (access code)",
+        "pattern": "^\\s*set_access_code\\s+-code\\s+(\\S+)\\s*$",
+        "required": false,
+        "run_dir_glob": "do/load_flat_model.do"
+      },
+      {
+        "key": "run_env",
+        "command": "source",
+        "label": "Run variables",
+        "required": false,
+        "run_dir_glob": "debug/sage_only_env_vars_setup.tcl"
+      },
+      {
+        "key": "drc",
+        "kind": "static",
+        "command": "set_drc_handling ICL134 warning"
+      },
+      {
+        "key": "icl",
+        "command": "read_icl",
+        "label": "ICL file",
+        "required": true,
+        "run_dir_glob": [
+          "tsdb_outdir/dft_inserted_designs/*_pattern_gen.dft_inserted_design/*.icl",
+          "tsdb_outdir/dft_inserted_designs/*.dft_inserted_design/*.icl"
+        ]
+      },
+      {
+        "key": "pdl",
+        "command": "source",
+        "label": "PDL file",
+        "required": false,
+        "run_dir_glob": [
+          "tsdb_outdir/dft_inserted_designs/*_pattern_gen.dft_inserted_design/*.pdl",
+          "tsdb_outdir/dft_inserted_designs/*.dft_inserted_design/*.pdl"
+        ]
+      },
+      {
+        "key": "flat_model",
+        "command": "read_flat_model",
+        "label": "Flat model",
+        "switches": ["-en", "on"],
+        "required": true,
+        "run_dir_glob": [
+          "tsdb_outdir/logic_test_cores/*_{phase}.logic_test_core/*/*.flat.*",
+          "model/*_postDRC.flat.*"
+        ]
+      },
+      {
+        "key": "keep_subclasses",
+        "kind": "static",
+        "command": "set_fault_subclass_analysis -preserve_user_defined_subclasses on"
+      },
+      {
+        "key": "faults",
+        "command": "read_faults",
+        "label": "Fault list",
+        "switches": ["-retain"],
+        "required": true,
+        "exclude": ["*dispo_faults*", "*.AU.DISPOSITION*", "*_ph[0-9].faults*", "*_ph[0-9][0-9].faults*"],
+        "run_dir_glob": [
+          "faultlist/*.disposition.flist.mtfi.gz",
+          "faultlist/*.disposition.flist.gz",
+          "faultlist/*.faults.mtfi.gz",
+          "faultlist/*.faults.gz"
+        ]
+      },
+      {
+        "key": "patterns",
+        "command": "read_patterns",
+        "label": "Patterns",
+        "option": "patterns",
+        "required": true,
+        "run_dir_glob": "tsdb_outdir/logic_test_cores/*_{phase}.logic_test_core/*/*.patdb"
+      },
+      {
+        "key": "debug_cache",
+        "kind": "static",
+        "command": "set ::env(FSG_OUT_DIR) {run_dir}/debug/find_scannable_glbdrv",
+        "label": "Debug procedure cache",
+        "option": "debug_procs"
+      },
+      {
+        "key": "debug_procs",
+        "command": "source",
+        "label": "Team debug procedures",
+        "option": "debug_procs",
+        "required": true,
+        "default": "/p/hdk/pu_tu/prd/dfx_scan_utils/sage/latest/central_run/utils/tcl_utils/atpg_debug_utils.tcl"
+      }
+    ],
+    "open": "open_visualizer",
+    "fault_inspect": [
+      "analyze_fault {fault} -stuck_at {stuck}"
+    ],
+    "signal_inspect": [
+      {
+        "verb": "add_schematic_objects",
+        "label": "Show in the flat schematic",
+        "options": {"-display": "flat_schematic", "-highlight": "red"}
+      },
+      {
+        "verb": "add_schematic_objects",
+        "label": "Show in the hierarchical schematic",
+        "options": {"-display": "hierarchical_schematic", "-highlight": "red"}
+      }
+    ]
+  },
+  "control": {
+    "enabled": true,
+    "allow_agent_eval": true,
+    "allowed_commands": [
+      "add_schematic_objects",
+      "add_schematic_path",
+      "add_schematic_connections",
+      "add_schematic_callout",
+      "delete_schematic_objects",
+      "open_visualizer"
+    ],
+    "allowed_options": [
+      "-display",
+      "-highlight",
+      "-direction",
+      "-distance_limit",
+      "-connections_limit"
+    ]
+  },
+  "terminal_preference": ["xterm", "gnome-terminal", "xfce4-terminal"]
+}

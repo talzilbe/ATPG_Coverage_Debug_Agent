@@ -298,7 +298,7 @@ def diagnose_unresolved_tool(fault_results: Any, netlist: Any,
 
 
 def serialize_constraint(c: Any) -> Dict[str, Any]:
-    return {
+    out = {
         "kind": getattr(c, "kind", None),        "signal": getattr(c, "signal", None),
         "normalized_signal": getattr(c, "normalized_signal", None),
         "value": getattr(c, "value", None),
@@ -306,6 +306,14 @@ def serialize_constraint(c: Any) -> Dict[str, Any]:
         "notes": getattr(c, "notes", ""),
         "raw_text": getattr(c, "raw_text", ""),
     }
+    if getattr(c, "origin", ""):
+        # Read from the ATPG tool's own report of what it applied.
+        out["origin"] = c.origin
+        out["phases"] = list(getattr(c, "phases", None) or [])
+        out["all_phases"] = bool(getattr(c, "all_phases", True))
+        if not getattr(c, "signal", None) and getattr(c, "targets", None):
+            out["object"] = c.targets[0]
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -616,7 +624,8 @@ def list_constraints(constraints: Any, name: Optional[str] = None,
     matched: List[Dict[str, Any]] = []
     for c in items:
         if nm and nm not in ((getattr(c, "signal", "") or "").lower()
-                             + (getattr(c, "normalized_signal", "") or "").lower()):
+                             + (getattr(c, "normalized_signal", "") or "").lower()
+                             + " ".join(getattr(c, "targets", None) or []).lower()):
             continue
         if kd and kd != (getattr(c, "kind", "") or "").lower():
             continue
@@ -981,6 +990,15 @@ def serialize_context(report: Any) -> Dict[str, Any]:
             "evaluated. While that count is non-zero, a fault with no "
             "constraint hit is NOT proven unconstrained."
         )
+        if constraint_status.get("applied"):
+            payload["constraint_parsing"]["note"] += (
+                " 'applied' counts the constraints the ATPG tool reported "
+                "it applied, per ATPG phase; for the kinds listed there the "
+                "unresolved directives hide nothing. A constraint with "
+                "all_phases=false held in only some phases and is not "
+                "counted as blocking any fault. 'origin' says whether the "
+                "constraint file or the flow set it."
+            )
 
     statistics = getattr(report, "statistics", None)
     if statistics is not None and hasattr(statistics, "metrics"):

@@ -345,6 +345,15 @@ def _cover(
 
 def _section_constraints(report: AnalysisReport, constraints_path: Optional[str]) -> str:
     parts = ["<h2>1. ATPG Constraint Analysis</h2>"]
+    applied = (getattr(report, "constraint_diagnostics", None)
+               or {}).get("applied")
+    if applied:
+        parts.append(
+            f"<p>Applied constraints were read from {applied.get('files', 0)} "
+            f"report(s) the ATPG tool wrote in <code>"
+            f"{_esc(applied.get('directory', ''))}</code>: "
+            f"{_fmt(applied.get('pin', 0))} pin and "
+            f"{_fmt(applied.get('atpg', 0))} ATPG constraint(s).</p>")
     top = report.summary.top_constraints
     if top:
         lines = "\n".join(
@@ -361,15 +370,18 @@ def _section_constraints(report: AnalysisReport, constraints_path: Optional[str]
                 "&sect;7.",
             )
         )
-    elif constraints_path:
-        parts.append(
-            f"<p>Constraint file: <code>{_esc(os.path.basename(constraints_path))}"
-            "</code></p>"
-        )
+    elif constraints_path or applied:
+        if constraints_path:
+            parts.append(
+                f"<p>Constraint file: <code>"
+                f"{_esc(os.path.basename(constraints_path))}</code></p>"
+            )
         parts.append(
             _callout(
                 "info",
-                "A constraint file was supplied but no individual constraint "
+                ("A constraint file was supplied" if constraints_path
+                 else "Applied constraints were read")
+                + " but no individual constraint "
                 "was linked to a specific coverage-loss fault. The dominant "
                 "causes are therefore structural (see &sect;7).",
             )
@@ -935,6 +947,29 @@ def _input_quality_html(report: AnalysisReport) -> str:
     if constraint_status:
         total = constraint_status.get("directives", 0)
         unresolved = constraint_status.get("unresolved", 0)
+        applied = constraint_status.get("applied") or {}
+        if applied:
+            cell = 'style="padding:4px 16px;"'
+            rows = "".join(
+                f"<tr><td {cell}>{_esc(label)}</td>"
+                f'<td class="num" {cell}>{_esc(str(value))}</td></tr>'
+                for label, value in (
+                    ("Tool reports read", applied.get("files", 0)),
+                    ("ATPG phases", ", ".join(applied.get("phases") or [])
+                     or "not reported per phase"),
+                    ("Pin constraints", applied.get("pin", 0)),
+                    ("ATPG constraints", applied.get("atpg", 0)),
+                    ("Set by the constraint file",
+                     applied.get("from_constraint_file", 0)),
+                    ("Held in only some phases (not counted as blockers)",
+                     applied.get("phase_specific", 0)),
+                    ("Listed but not matched to faults",
+                     applied.get("unlocated", 0)),
+                ))
+            out.append(
+                '<table style="margin-top:12px; width:auto;">'
+                '<tr><th colspan="2">Constraints the ATPG tool applied '
+                "(from its own reports)</th></tr>" + rows + "</table>")
         out.append(
             '<table style="margin-top:12px; width:auto;">'
             '<tr><th colspan="2">Constraint file parsing</th></tr>'
@@ -953,7 +988,16 @@ def _input_quality_html(report: AnalysisReport) -> str:
             f'{_fmt(constraint_status.get("expanded_objects", 0))}</td></tr>'
             "</table>"
         )
-        if unresolved:
+        if unresolved and applied:
+            kinds = " and ".join(applied.get("kinds") or [])
+            out.append(_callout(
+                "info",
+                f"<b>{_fmt(unresolved)} constraint directive(s) were "
+                f"recognised but could not be evaluated.</b> The "
+                f"{_esc(kinds)} constraints above come from the tool's own "
+                f"reports, so none of that kind is hidden; any other kind of "
+                f"constraint in those directives still is."))
+        elif unresolved:
             out.append(_callout(
                 "warn",
                 f"<b>{_fmt(unresolved)} constraint directive(s) were "

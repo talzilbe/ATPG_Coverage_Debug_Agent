@@ -43,9 +43,32 @@ FAULT_PLACEHOLDER = "fault"
 #: Placeholder a fault-inspection command may use for the stuck-at value.
 STUCK_PLACEHOLDER = "stuck"
 
+#: Placeholder a run-directory glob may use for the ATPG phase.
+PHASE_PLACEHOLDER = "{phase}"
+
+#: Placeholder a static load command may use for the run directory.
+RUN_DIR_PLACEHOLDER = "{run_dir}"
+
+#: ``<command> {<file>} <switches>``.
+KIND_FILE = "file"
+#: ``<command> {<directory>} <switches>``.
+KIND_DIR = "dir"
+#: ``<command>`` as written; takes no path.
+KIND_STATIC = "static"
+#: Re-runs one command of a dofile the run left behind, so its argument is
+#: read inside the tool and never passes through this application.
+KIND_REPLAY = "replay"
+LOAD_KINDS = (KIND_FILE, KIND_DIR, KIND_STATIC, KIND_REPLAY)
+
 
 class ProfileError(Exception):
     """A profile file is missing, malformed, or names an unknown field."""
+
+
+def _str_list(value: Any) -> List[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    return [str(v) for v in (value or []) if str(v)]
 
 
 @dataclass
@@ -59,6 +82,28 @@ class LoadCommand:
     required: bool = True
     #: Glob, relative to an ATPG run directory, used to auto-fill this path.
     run_dir_glob: str = ""
+    #: Further globs tried, in order, when ``run_dir_glob`` matches nothing.
+    run_dir_fallbacks: List[str] = field(default_factory=list)
+    kind: str = KIND_FILE
+    #: Name fragments that pick one of several matches, most wanted first.
+    prefer: List[str] = field(default_factory=list)
+    #: Name globs of matches to ignore.
+    exclude: List[str] = field(default_factory=list)
+    #: Key of the profile option that switches this command on; "" = always.
+    option: str = ""
+    #: Path used when the run directory supplies none.
+    default: str = ""
+    #: ``replay`` only: regex with one group, matched against each line of the
+    #: file; the group becomes the command's last argument.
+    pattern: str = ""
+
+    @property
+    def run_dir_globs(self) -> List[str]:
+        return [g for g in [self.run_dir_glob, *self.run_dir_fallbacks] if g]
+
+    @property
+    def takes_path(self) -> bool:
+        return self.kind != KIND_STATIC
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "LoadCommand":
@@ -66,24 +111,96 @@ class LoadCommand:
         if missing:
             raise ProfileError(
                 f"load command is missing required field(s): {', '.join(missing)}")
+        kind = str(data.get("kind", KIND_FILE)) or KIND_FILE
+        if kind not in LOAD_KINDS:
+            raise ProfileError(
+                f"load command '{data['key']}' has unknown kind '{kind}'; "
+                f"expected one of {', '.join(LOAD_KINDS)}")
+        pattern = str(data.get("pattern", ""))
+        if kind == KIND_REPLAY and not pattern:
+            raise ProfileError(
+                f"load command '{data['key']}' is a replay and needs a pattern")
+        globs = _str_list(data.get("run_dir_glob"))
         return cls(
             key=str(data["key"]),
             command=str(data["command"]),
             label=str(data.get("label", "")) or str(data["key"]),
             switches=[str(s) for s in data.get("switches", [])],
-            required=bool(data.get("required", True)),
-            run_dir_glob=str(data.get("run_dir_glob", "")),
+            required=bool(data.get("required", kind != KIND_STATIC)),
+            run_dir_glob=globs[0] if globs else "",
+            run_dir_fallbacks=globs[1:],
+            kind=kind,
+            prefer=_str_list(data.get("prefer")),
+            exclude=_str_list(data.get("exclude")),
+            option=str(data.get("option", "")),
+            default=str(data.get("default", "")),
+            pattern=pattern,
         )
 
     def as_dict(self) -> Dict[str, Any]:
-        return {
+        data: Dict[str, Any] = {
             "key": self.key,
             "command": self.command,
             "label": self.label,
             "switches": list(self.switches),
             "required": self.required,
-            "run_dir_glob": self.run_dir_glob,
+            "run_dir_glob": (self.run_dir_globs if self.run_dir_fallbacks
+                             else self.run_dir_glob),
         }
+        # Only what differs from a plain file command, so old profiles
+        # round-trip unchanged.
+        if self.kind != KIND_FILE:
+            data["kind"] = self.kind
+        for name in ("prefer", "exclude"):
+            if getattr(self, name):
+                data[name] = list(getattr(self, name))
+        for name in ("option", "default", "pattern"):
+            if getattr(self, name):
+                data[name] = getattr(self, name)
+        return data
+
+
+@dataclass
+class OptionSpec:
+    """A yes/no choice the user makes per launch, e.g. "also load patterns"."""
+
+    key: str
+    label: str = ""
+    tooltip: str = ""
+    default: bool = False
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "OptionSpec":
+        key = str(data.get("key", "")).strip()
+        if not key:
+            raise ProfileError("a profile option has no key")
+        return cls(key=key, label=str(data.get("label", "")) or key,
+                   tooltip=str(data.get("tooltip", "")),
+                   default=bool(data.get("default", False)))
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {"key": self.key, "label": self.label, "tooltip": self.tooltip,
+                "default": self.default}
+
+
+@dataclass
+class PhaseSpec:
+    """How the ATPG phases of a run are listed, for ``{phase}`` in a glob."""
+
+    default: str = ""
+    #: Glob, relative to the run directory, with one entry per phase.
+    glob: str = ""
+    #: Regex whose first group is the phase name, searched in each entry name.
+    regex: str = ""
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "PhaseSpec":
+        return cls(default=str(data.get("default", "")),
+                   glob=str(data.get("glob", "")),
+                   regex=str(data.get("regex", "")))
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {"default": self.default, "glob": self.glob, "regex": self.regex}
 
 
 @dataclass
@@ -108,6 +225,12 @@ class PsetupSpec:
     setup_cmd_env: str = ""
     #: Variable holding the active workarea.
     ward_env: str = ""
+    #: File a workarea keeps its own setup command line in. Its project,
+    #: config and wrapper version are used in place of the values above.
+    reopen_file: str = ""
+    #: Globs of the project names this profile serves, for picking the
+    #: profile from a workarea's recorded setup.
+    proj_match: List[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "PsetupSpec":
@@ -123,6 +246,8 @@ class PsetupSpec:
             active_env=[str(a) for a in data.get("active_env", [])],
             setup_cmd_env=str(data.get("setup_cmd_env", "")),
             ward_env=str(data.get("ward_env", "")),
+            reopen_file=str(data.get("reopen_file", "")),
+            proj_match=_str_list(data.get("proj_match")),
         )
 
     def as_dict(self) -> Dict[str, Any]:
@@ -138,6 +263,8 @@ class PsetupSpec:
             "active_env": list(self.active_env),
             "setup_cmd_env": self.setup_cmd_env,
             "ward_env": self.ward_env,
+            "reopen_file": self.reopen_file,
+            "proj_match": list(self.proj_match),
         }
 
 
@@ -253,6 +380,11 @@ class ToolProfile:
     control: ControlSpec = field(default_factory=ControlSpec)
     environment: Dict[str, str] = field(default_factory=dict)
     terminal_preference: List[str] = field(default_factory=list)
+    #: Per-launch yes/no choices that switch load commands on.
+    options: List[OptionSpec] = field(default_factory=list)
+    phases: PhaseSpec = field(default_factory=PhaseSpec)
+    #: False hides the Netbatch (heavy machine) launch for this project.
+    heavy_enabled: bool = True
     #: Absolute path of the file this profile was read from, for display.
     source_path: str = ""
 
@@ -282,6 +414,9 @@ class ToolProfile:
     def load_keys(self) -> List[str]:
         return [entry.key for entry in self.commands.load]
 
+    def option_defaults(self) -> Dict[str, bool]:
+        return {option.key: option.default for option in self.options}
+
     @classmethod
     def from_dict(cls, data: Dict[str, Any],
                   source_path: str = "") -> "ToolProfile":
@@ -302,6 +437,9 @@ class ToolProfile:
             control=ControlSpec.from_dict(data.get("control") or {}),
             environment=env,
             terminal_preference=[str(t) for t in data.get("terminal_preference", [])],
+            options=[OptionSpec.from_dict(d) for d in data.get("options", [])],
+            phases=PhaseSpec.from_dict(data.get("phases") or {}),
+            heavy_enabled=bool(data.get("heavy_enabled", True)),
             source_path=source_path or str(data.get("source_path", "")),
         )
 
@@ -317,6 +455,9 @@ class ToolProfile:
             "control": self.control.as_dict(),
             "environment": dict(self.environment),
             "terminal_preference": list(self.terminal_preference),
+            "options": [o.as_dict() for o in self.options],
+            "phases": self.phases.as_dict(),
+            "heavy_enabled": self.heavy_enabled,
             "source_path": self.source_path,
         }
 

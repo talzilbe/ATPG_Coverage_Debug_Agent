@@ -82,7 +82,21 @@ logger = logging.getLogger(__name__)
 # relocated config/state home (kept off the quota-limited user home).
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
-_DEFAULT_CLI_PATH = os.path.join(_REPO_ROOT, "tools", "copilot-cli", "copilot")
+_CLI_DIR = os.path.join(_REPO_ROOT, "tools", "copilot-cli")
+#: Where a copy inside the clone sits: unpacked by hand, put there by the
+#: vendor's install script (PREFIX), or by ``npm install --prefix``.
+_CLI_CANDIDATES = (
+    os.path.join(_CLI_DIR, "copilot"),
+    os.path.join(_CLI_DIR, "bin", "copilot"),
+    os.path.join(_CLI_DIR, "node_modules", ".bin", "copilot"),
+)
+
+
+def default_cli_path() -> str:
+    """The Copilot CLI installed inside this clone, or ``""``."""
+    return next((p for p in _CLI_CANDIDATES if os.path.isfile(p)), "")
+
+
 _DEFAULT_CLI_HOME = (os.environ.get("COPILOT_HOME", "").strip()
                      or os.path.join(_REPO_ROOT, "copilot-home"))
 
@@ -546,8 +560,7 @@ class AgentPanel(QWidget):
         form.addRow("Backend:", self.backend_combo)
 
         # -- Copilot CLI fields --
-        self.cli_path_edit = QLineEdit(
-            _DEFAULT_CLI_PATH if os.path.isfile(_DEFAULT_CLI_PATH) else "")
+        self.cli_path_edit = QLineEdit(default_cli_path())
         self.cli_path_edit.setPlaceholderText(
             "Path to the 'copilot' executable")
         self.cli_path_edit.textChanged.connect(self._notify_config_changed)
@@ -2114,8 +2127,11 @@ class AgentPanel(QWidget):
         idx = self.backend_combo.findData(backend)
         if idx >= 0:
             self.backend_combo.setCurrentIndex(idx)
-        if cfg.get("cli_path"):
-            self.cli_path_edit.setText(cfg["cli_path"])
+        saved_cli = cfg.get("cli_path") or ""
+        # A path saved for a copy that is gone must not hide the one found here.
+        if saved_cli and (os.path.isfile(saved_cli)
+                          or not self.cli_path_edit.text().strip()):
+            self.cli_path_edit.setText(saved_cli)
         if cfg.get("cli_home"):
             self.cli_home_edit.setText(cfg["cli_home"])
         self.set_cli_model_selection(cfg.get("cli_model", "") or "auto")

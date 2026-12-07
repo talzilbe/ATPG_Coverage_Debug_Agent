@@ -108,6 +108,9 @@ def _constraint_to_dict(c: ConstraintRecord) -> Dict[str, Any]:
         "resolved": c.resolved,
         "source_file": c.source_file,
         "conditional": c.conditional,
+        "origin": c.origin,
+        "phases": list(c.phases or []),
+        "all_phases": c.all_phases,
     }
 
 
@@ -292,6 +295,9 @@ def _dict_to_constraint(d: Dict[str, Any]) -> ConstraintRecord:
         resolved=bool(d.get("resolved", True)),
         source_file=d.get("source_file", ""),
         conditional=bool(d.get("conditional", False)),
+        origin=d.get("origin", ""),
+        phases=list(d.get("phases") or []),
+        all_phases=bool(d.get("all_phases", True)),
     )
 
 

@@ -191,6 +191,35 @@ def test_every_help_link_has_its_anchor(window):
         assert f'<a name="{name}"></a>' in mw._HELP_HTML, name
 
 
+SINGLE_PROMPT = (
+    "Take this github repo: https://github.com/talzilbe/ATPG_Coverage_Debug_Agent",
+    "Clone it to the current directory.",
+    'Go over the README file in the repo and install all the "Agent Smith" '
+    'requirements and addons.',
+    "Make sure the CLI is installed and the paths in the GUI are filled with "
+    "the local installation.",
+    "Once you are done - open the GUI.",
+)
+
+
+def test_help_and_readme_give_the_single_prompt_and_the_sign_in_steps():
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(repo, "README.md"), encoding="utf-8") as handle:
+        readme = handle.read()
+    for name, text in (("help", mw._HELP_HTML), ("readme", readme)):
+        for line in SINGLE_PROMPT:
+            assert line in text, (name, line)
+        assert "https://github.com/settings/personal-access-tokens/new" in text
+        assert "Copilot Requests" in text, name
+        assert "Sign in with device code" in text, name
+        # The token is the main way, so it is explained first.
+        assert text.index("Option A") < text.index("Option B"), name
+        # The install recipe puts the CLI where the GUI looks for it.
+        assert "copilot-linux-x64.tar.gz | tar -xz -C tools/copilot-cli" in text, name
+    for anchor in ("install", "signin"):
+        assert f'<a name="{anchor}"></a>' in mw._HELP_HTML
+
+
 # ---------------------------------------------------------------------------
 # Drag and drop
 # ---------------------------------------------------------------------------
@@ -574,7 +603,7 @@ def test_agent_settings_fold_when_the_cli_is_found(qapp, tmp_path,
                         tmp_path / "settings.json")
     monkeypatch.setattr(AgentPanel, "refresh_models", lambda self: None)
     from atpg_coverage_debug_agent.gui import agent_panel as ap
-    monkeypatch.setattr(ap, "_DEFAULT_CLI_PATH", _fake_cli(tmp_path, 0))
+    monkeypatch.setattr(ap, "_CLI_CANDIDATES", (_fake_cli(tmp_path, 0),))
     panel = AgentPanel()
     try:
         assert panel._connection_collapsed
@@ -588,10 +617,48 @@ def test_agent_settings_fold_when_the_cli_is_found(qapp, tmp_path,
         assert panel._connection_collapsed
     finally:
         panel.shutdown()
-    monkeypatch.setattr(ap, "_DEFAULT_CLI_PATH", "/no/such/copilot")
+    monkeypatch.setattr(ap, "_CLI_CANDIDATES", ("/no/such/copilot",))
     panel = AgentPanel()
     try:
         assert not panel._connection_collapsed
+    finally:
+        panel.shutdown()
+
+
+def test_a_cli_installed_inside_the_clone_fills_its_own_path(
+        qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings_mod, "_DEFAULT_CONFIG_FILE",
+                        tmp_path / "settings.json")
+    monkeypatch.setattr(AgentPanel, "refresh_models", lambda self: None)
+    from atpg_coverage_debug_agent.gui import agent_panel as ap
+    assert [os.path.relpath(p, ap._CLI_DIR) for p in ap._CLI_CANDIDATES] == [
+        "copilot", os.path.join("bin", "copilot"),
+        os.path.join("node_modules", ".bin", "copilot")]
+    local = _fake_cli(tmp_path, 0)
+    monkeypatch.setattr(ap, "_CLI_CANDIDATES",
+                        (str(tmp_path / "absent"), local))
+    panel = AgentPanel()
+    try:
+        assert panel.cli_path_edit.text() == local
+        # A path saved for a copy that no longer exists does not replace it.
+        panel.import_settings({"backend": "cli",
+                               "cli_path": "/old/clone/copilot"})
+        assert panel.cli_path_edit.text() == local
+        other = tmp_path / "elsewhere" / "copilot"
+        other.parent.mkdir()
+        other.write_text("#!/bin/sh\n")
+        panel.import_settings({"backend": "cli", "cli_path": str(other)})
+        assert panel.cli_path_edit.text() == str(other)
+    finally:
+        panel.shutdown()
+    monkeypatch.setattr(ap, "_CLI_CANDIDATES", (str(tmp_path / "absent"),))
+    panel = AgentPanel()
+    try:
+        assert panel.cli_path_edit.text() == ""
+        # With nothing found here, the saved path is still shown for fixing.
+        panel.import_settings({"backend": "cli",
+                               "cli_path": "/old/clone/copilot"})
+        assert panel.cli_path_edit.text() == "/old/clone/copilot"
     finally:
         panel.shutdown()
 

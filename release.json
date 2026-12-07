@@ -1,6 +1,25 @@
 {
-  "version": "0.4.5",
+  "version": "0.5.1",
   "releases": [
+    {
+      "version": "0.5.1",
+      "date": "2026-12-07",
+      "notes": [
+        "Help now walks a new user through signing in: creating a GitHub token with the Copilot Requests permission and pasting it on the Authentication tab (the main way), or signing in with a browser.",
+        "Help and README have a single-prompt installation: paste one prompt into a VS Code chat and it clones the tool, installs it and opens the GUI.",
+        "A Copilot CLI installed inside the tool's own folder (tools/copilot-cli) is found by itself, so the Copilot CLI box is already filled in on a new installation."
+      ]
+    },
+    {
+      "version": "0.5.0",
+      "date": "2026-12-07",
+      "notes": [
+        "HML is supported next to TTLC: a new HML profile reloads a closed SAGE run in Tessent Visualizer (tool database, ICL, PDL, flat model, fault list), with the patterns and the team debug procedures as two optional checkboxes. Heavy machine (Netbatch) is hidden for HML for now.",
+        "Open run folder... (also File menu, Ctrl+Shift+O, or drop the folder): pick a run's workarea, run folder or ATPG mode folder and the netlist, fault list, constraints and the whole Tessent Visualizer tab are filled in. HML run layouts are recognised, including the post-disposition fault list and the user constraints.",
+        "Tessent Visualizer picks the project by itself: the profile, project, config and setup version come from the setup command the run's workarea recorded. New ATPG mode and ATPG phase pickers appear when the run has several.",
+        "Constraints are now read from Tessent's own pin- and ATPG-constraint reports when the run folder has them (HML and TTLC), so constraints set inside dofile loops or by the flow are no longer missed. Each one shows its value, the ATPG phases it held in and whether your constraint file or the flow set it; one that held in only some phases is listed but not counted as blocking a fault."
+      ]
+    },
     {
       "version": "0.4.5",
       "date": "2026-12-01",

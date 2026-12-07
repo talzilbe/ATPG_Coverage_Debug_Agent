@@ -40,7 +40,9 @@ from .. import __version__, updater
 from ..app import AnalysisInputs, PartitionInputs, _design_name
 from ..agent import cth_models
 from ..analysis import investigate, report_edit
-from ..analysis.input_discovery import InputDiscovery, discover_inputs
+from ..analysis.input_discovery import (
+    InputDiscovery, RunDiscovery, discover_inputs, discover_run, find_run_modes,
+)
 from ..config import credentials
 from ..config.settings import AppSettings
 from ..models import AnalysisReport, FaultAnalysisResult
@@ -123,9 +125,11 @@ def _demo_inputs() -> Optional[tuple]:
 _WELCOME_HTML = """
 <body style="font-family: Segoe UI, sans-serif; padding: 30px; color: #333;">
 <h2 style="color:#0b5394;">ATPG Coverage Debug &mdash; getting started</h2>
-<p style="font-size: 14px; line-height: 1.7;">Pick a <b>Netlist</b> and a
-<b>Fault list</b> at the top (constraints are optional) &mdash; or simply
-<b>drag the files onto this window</b> &mdash; then click the blue
+<p style="font-size: 14px; line-height: 1.7;">Click <b>Open run
+folder&hellip;</b> and pick your ATPG run: the netlist, fault list and
+constraints are found for you. Or pick a <b>Netlist</b> and a
+<b>Fault list</b> at the top yourself (constraints are optional), or
+<b>drag the files or the run folder onto this window</b>. Then click the blue
 <b>&#9654; Analyze</b> button (<b>Ctrl+R</b>). A one-page summary appears
 here within seconds; the checklist above walks you through the rest.</p>
 <p style="color:#555;">New here? Click <b>Try the demo data</b> above to load
@@ -370,6 +374,12 @@ class _DiscoveryRelay(QObject):
     """Carries a background input search back to the GUI thread."""
 
     done = Signal(str, object)
+
+
+class _RunRelay(QObject):
+    """Carries a background run-folder search back to the GUI thread."""
+
+    done = Signal(str, str, object)
 
 
 class _UpdateRelay(QObject):
@@ -758,6 +768,125 @@ class MainWindow(QMainWindow):
                         "Fault list yourself.", "warn")
         return filled
 
+    # ------------------------------------------------------------------
+    # Opening an ATPG run folder
+    # ------------------------------------------------------------------
+    def on_open_run_folder(self) -> None:
+        start = self._run_folder or os.path.dirname(self.netlist_picker.path())
+        path = QFileDialog.getExistingDirectory(
+            self, "Open ATPG run folder", start)
+        if path:
+            self.open_run_folder(path)
+
+    def open_run_folder(self, folder: str, mode: str = "") -> None:
+        """Fill the inputs and the Visualizer tab from an ATPG run.
+
+        *folder* is the run's workarea or any folder of the run; *mode* picks
+        one of its ATPG modes, else the most recently written one is used.
+        """
+        folder = (folder or "").strip()
+        if not folder:
+            return
+        mode = mode or ""
+        self._run_request = (folder, mode)
+        if self._discovery_sync:
+            self._apply_run(folder, mode, discover_run(folder, mode or None))
+            return
+        self.notify(f"Looking for the ATPG run in {folder}\u2026")
+        relay = self._run_relay
+
+        def work() -> None:
+            try:
+                result = discover_run(folder, mode or None)
+            except Exception:  # noqa: BLE001 - a search must never break the form
+                logger.exception("Searching for an ATPG run in %s failed", folder)
+                result = RunDiscovery(folder=folder)
+            try:
+                relay.done.emit(folder, mode, result)
+            except RuntimeError:
+                pass  # the window closed while searching
+
+        threading.Thread(target=work, name="run-discovery", daemon=True).start()
+
+    def _apply_run(self, folder: str, mode: str, result: RunDiscovery) -> List[str]:
+        """Put a run's inputs in the boxes; returns what was filled."""
+        if (folder, mode) != self._run_request:
+            return []
+        if not result.mode:
+            if getattr(self, "toast", None) is not None:
+                self.notify(
+                    f"No ATPG run was found in {folder}. Pick the run's "
+                    "workarea, its run folder, or the ATPG mode folder that "
+                    "holds the fault lists.", "warn", msec=10000)
+            return []
+        self._run_folder = folder
+        self._run_modes = list(result.modes)
+        self._run_mode = result.mode
+        self.run_mode_btn.setVisible(len(self._run_modes) > 1)
+        self._set_inputs_collapsed(False)
+        filled: List[str] = []
+        missing: List[str] = []
+        if result.netlist is not None:
+            # The run names its own inputs; the netlist-first search stays out.
+            self._discovered_for = result.netlist.path
+            self._inputs_netlist = result.netlist.path
+        reports = result.constraint_reports
+        applied_note = ""
+        if reports:
+            phases = {r.phase for r in reports if r.phase}
+            applied_note = (
+                f"The constraints Tessent applied are read from {len(reports)} "
+                f"report(s) in {os.path.dirname(reports[0].path)}"
+                + (f" ({len(phases)} ATPG phases)" if phases else "") + ".")
+        for label, picker, choice, offer in (
+                ("netlist", self.netlist_picker, result.netlist, False),
+                ("fault list", self.faults_picker, result.faults, True),
+                ("constraints", self.constraints_picker, result.constraints,
+                 False)):
+            extra = applied_note if label == "constraints" else ""
+            if choice is None:
+                # Whatever was there belongs to another run.
+                picker.set_auto("", extra, [])
+                if not extra:
+                    missing.append(label)
+                continue
+            if extra:
+                extra = " " + extra + " This file says which of them it set."
+            picker.set_auto(choice.path, choice.note + extra,
+                            choice.alternatives if offer else [])
+            filled.append(label)
+        self.visualizer_panel.set_run_folder(result.mode)
+        name = os.path.basename(result.mode)
+        message = f"Run opened (ATPG mode {name}): "
+        message += ("filled the " + ", ".join(filled) if filled
+                    else "none of its inputs were found")
+        if missing:
+            message += "; no " + " or ".join(missing) + " was found there"
+        message += ". The Tessent Visualizer tab is set to this run."
+        if len(self._run_modes) > 1:
+            message += (f" It holds {len(self._run_modes)} ATPG modes \u2014 "
+                        "'ATPG mode \u25be' opens another.")
+        if "netlist" in filled and "fault list" in filled:
+            message += "  Press \u25b6 Analyze (Ctrl+R)."
+        if getattr(self, "toast", None) is not None:
+            self.notify(message, "warn" if "netlist" in missing
+                        or "fault list" in missing else "ok", msec=10000)
+        return filled
+
+    def run_mode_menu_model(self) -> List[tuple]:
+        """``(label, mode folder)`` for every ATPG mode of the opened run."""
+        return [(os.path.basename(mode)
+                 + ("   (open)" if mode == self._run_mode else ""), mode)
+                for mode in self._run_modes]
+
+    def _fill_run_mode_menu(self) -> None:
+        self.run_mode_menu.clear()
+        for label, mode in self.run_mode_menu_model():
+            action = self.run_mode_menu.addAction(label)
+            action.setToolTip(mode)
+            action.triggered.connect(
+                partial(self.open_run_folder, self._run_folder, mode))
+
     def _restore_paths(self) -> None:
         s = self._settings
         self.autofill_check.blockSignals(True)
@@ -842,8 +971,32 @@ class MainWindow(QMainWindow):
         self._discovery_relay = _DiscoveryRelay(self)
         self._discovery_relay.done.connect(self._apply_discovery)
         self.netlist_picker.checked.connect(self._on_netlist_checked)
+        #: The run folder last opened, its ATPG modes and the one shown.
+        self._run_folder = ""
+        self._run_modes: List[str] = []
+        self._run_mode = ""
+        self._run_request: tuple = ("", "")
+        self._run_relay = _RunRelay(self)
+        self._run_relay.done.connect(self._apply_run)
 
         toggle_row = QHBoxLayout()
+        self.run_folder_btn = QPushButton("Open run folder\u2026")
+        self.run_folder_btn.setToolTip(
+            "Pick an ATPG run: its workarea, its run folder or one ATPG mode "
+            "folder. The netlist, fault list and constraints above and the "
+            "Tessent Visualizer tab are filled in from it.")
+        self.run_folder_btn.clicked.connect(self.on_open_run_folder)
+        toggle_row.addWidget(self.run_folder_btn)
+        self.run_mode_btn = QToolButton()
+        self.run_mode_btn.setText("ATPG mode \u25be")
+        self.run_mode_btn.setToolTip(
+            "The run you opened holds several ATPG modes; open another one.")
+        self.run_mode_btn.setPopupMode(QToolButton.InstantPopup)
+        self.run_mode_menu = QMenu(self.run_mode_btn)
+        self.run_mode_menu.aboutToShow.connect(self._fill_run_mode_menu)
+        self.run_mode_btn.setMenu(self.run_mode_menu)
+        self.run_mode_btn.hide()
+        toggle_row.addWidget(self.run_mode_btn)
         self.recent_btn = QToolButton()
         self.recent_btn.setText("Recent ▾")
         self.recent_btn.setToolTip(
@@ -1473,6 +1626,8 @@ class MainWindow(QMainWindow):
             "Cancel Analysis", self.on_cancel, "cancel", file_menu)
         self.cancel_action.setEnabled(False)
         file_menu.addSeparator()
+        self._action("Open Run Folder\u2026", self.on_open_run_folder,
+                     "open_run", file_menu)
         self._action("Load Report…", self.on_load_report, "load_report",
                      file_menu)
         self.save_report_action = self._action(
@@ -3698,7 +3853,13 @@ class MainWindow(QMainWindow):
         names = {"netlist": "Netlist", "faults": "Fault list",
                  "constraints": "Constraints", "outdir": "Output dir"}
         assigned, unknown, report_path = {}, [], None
+        run_folder = ""
         for path in paths:
+            if (not run_folder and os.path.isdir(path)
+                    and find_run_modes(path, climb=False)):
+                # An ATPG run, not somewhere to write reports.
+                run_folder = path
+                continue
             kind = classify_file(path)
             if kind == "report":
                 report_path = report_path or path
@@ -3725,6 +3886,9 @@ class MainWindow(QMainWindow):
                                             if ready else "."),
                         "warn" if unknown else "ok", msec=8000)
         result = dict(assigned)
+        if run_folder:
+            result["run"] = run_folder
+            self.open_run_folder(run_folder)
         if report_path:
             result["report"] = report_path
         if unknown:

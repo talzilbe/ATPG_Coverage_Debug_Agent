@@ -8,12 +8,24 @@ ordered commands that load a design.
 project identifier belongs anywhere in `atpg_coverage_debug_agent/` — a test
 enforces that.
 
-The shipped `ttlc.json` is a complete, launchable profile for the TTLC project
-(Cheetah `cth_psetup` wrapper, `-proj ttlcdie/TS2026.6_TTLC.HF`,
-`-cfg ttlc78a0.cth`, the Siemens licence servers and
-`/p/hdk/cad/tessent/2026.1/bin/tessent -shell`).  To target another project,
-copy it, change `name`/`display_name`, and adjust the setup wrapper, `-proj`/
-`-cfg`, licence server and tool path.
+Two complete, launchable profiles are shipped:
+
+- `ttlc.json` &mdash; the TTLC project (Cheetah `cth_psetup` wrapper,
+  `-proj ttlcdie/TS2026.6_TTLC.HF`, `-cfg ttlc78a0.cth`, the Siemens licence
+  servers and `/p/hdk/cad/tessent/2026.1/bin/tessent -shell`).
+- `hml.json` &mdash; the HML project (`-proj hml/TS2026.7_hml_iter.7`,
+  `-cfg hmlc78a0.cth`, Tessent 2026.2). It reloads a closed SAGE run: tool
+  database, ICL, PDL, flat model of one ATPG phase and the fault list, with
+  the patterns and the team debug procedures as options. The Netbatch launch
+  is switched off for it.
+
+The project, config and setup-wrapper version in a profile are only the
+fallback: when a run directory is given, they are read from the setup command
+the run's workarea recorded (`psetup.reopen_file`), and the profile itself is
+chosen by matching that project against `psetup.proj_match`.
+
+To target another project, copy one, change `name`/`display_name`, and adjust
+the setup wrapper, `-proj`/`-cfg`, licence server and tool path.
 
 Profiles are searched in this order, first match per `name` wins:
 
@@ -23,7 +35,8 @@ Profiles are searched in this order, first match per `name` wins:
    next start;
 3. this directory.
 
-A file here (other than `ttlc.json`) is ignored by git, so a local profile can
+A file here (other than `ttlc.json` and `hml.json`) is ignored by git, so a
+local profile can
 live here without being published.
 
 ## Fields
@@ -39,6 +52,11 @@ live here without being published.
 | `psetup.active_env` | Variables the setup exports. If any is set when you launch, the launch is already inside the setup and runs the tool directly instead of entering it again. Empty = always enter it. |
 | `psetup.setup_cmd_env` | Variable holding the setup command line in effect; parsed with the flags above to learn the active project/config/workarea, for the mismatch warning. |
 | `psetup.ward_env` | Variable holding the active workarea. |
+| `psetup.reopen_file` | Name of the file a workarea keeps its own setup command line in (e.g. `sd.reopen`). It is looked for at and above the run directory; its `-proj`/`-cfg` replace the defaults above, and its wrapper is used when it exists and is another version of `psetup.executable` (same path apart from one directory). |
+| `psetup.proj_match` | Globs of the project names this profile serves, e.g. `["hml/*"]`. The GUI selects the profile whose pattern matches the project a workarea recorded. |
+| `heavy_enabled` | `false` hides the Netbatch (heavy machine) launch for this project. Default `true`. |
+| `phases` | For flows with one tool-database entry per ATPG phase: `glob` (relative to the run directory, one match per phase), `regex` (first group = phase name) and `default`. The chosen phase replaces `{phase}` in a `run_dir_glob`. |
+| `options[]` | Per-launch yes/no choices shown as checkboxes: `key`, `label`, `tooltip`, `default`. A load command with `"option": "<key>"` runs only when that box is ticked. |
 | `environment` | `setenv` lines written into the inner script. A variable whose name contains `LICENSE`/`LICENCE` is the one the GUI's licence field overrides. |
 | `tool.executable` | Vendor tool binary. |
 | `tool.dofile_flag` / `.logfile_flag` / `.replace_flag` | How the tool is pointed at the generated dofile and log. |
@@ -86,10 +104,22 @@ Each `commands.load[]` entry:
 | `label` | Shown in the GUI form and in error messages. |
 | `switches` | Appended **after** the path, e.g. `["-retain"]`. |
 | `required` | Whether a launch may proceed without it. |
-| `run_dir_glob` | Glob relative to an ATPG run directory, used by the "derive from run directory" mode. Optional. |
+| `run_dir_glob` | Glob relative to an ATPG run directory (the ATPG mode folder), used by the "derive from run directory" mode. Optional. May be a list: later patterns are tried when earlier ones match nothing. `{phase}` is replaced by the chosen ATPG phase. Two names of one file (a symlink beside the real file) count as one match. |
+| `kind` | `file` (default), `dir` (the path is a folder, e.g. `open_tsdb`), `static` (the command is written as is and takes no path; `{run_dir}` in it is replaced by the run directory) or `replay` (see below). |
+| `prefer` / `exclude` | Among several matches, `prefer` lists name fragments to pick by (first hit wins) and `exclude` lists name globs to ignore. |
+| `option` | Key of the `options[]` entry that switches this command on. |
+| `default` | Path used when the run directory supplies none, e.g. a shared script. |
+| `pattern` | `replay` only: a regex with one group. |
 
 The generated command is `<command> {<path>} <switches...>` — the path is always
 brace-quoted so Tcl performs no substitution on it.
+
+A `replay` command re-runs one command of a dofile the run left behind. The
+path is that dofile; inside the tool, its first line matching `pattern` is
+found and `<command> <group>` is run, the group passed as a single word that
+is never evaluated. Use it for a value that must not be copied into a profile
+or shown in the GUI, such as the access code a flow passes to
+`set_access_code`: the value is read by the tool, not by this application.
 
 ## `cthai/free_models.json` — free Cth.ai models
 

@@ -36,11 +36,15 @@ from ..launcher.visualizer import (
     ConfigFileError, config_file_stem, default_config_dir,
     derive_paths_from_run_dir, fault_inspect_commands, guess_run_dir,
     heavy_command, job_remove_argv, job_status_argv, launch_health,
-    missing_inputs, parse_job_status, profile_licence, read_job_id,
-    read_launch_config, write_launch_config,
+    match_profile, missing_inputs, parse_job_status, phases_in_run,
+    profile_licence, read_job_id, read_launch_config, read_ward_setup,
+    write_launch_config,
 )
-from ..launcher.profiles import import_profile_file, user_profile_dir
+from ..launcher.profiles import (
+    KIND_DIR, PHASE_PLACEHOLDER, import_profile_file, user_profile_dir,
+)
 from ..launcher.live_session import TOKEN_FILE
+from ..analysis.input_discovery import find_run_modes
 from . import theme
 
 logger = logging.getLogger(__name__)
@@ -122,6 +126,16 @@ class VisualizerPanel(QWidget):
         self._dofile_edited = False
         self._last_generated = ""
         self._auto_run_dir = ""
+        self._option_checks: Dict[str, QCheckBox] = {}
+        self._atpg_modes: List[str] = []
+        #: Setup wrapper recorded by the run's workarea; "" = the profile's.
+        self._setup_executable = ""
+        #: proj/cfg last filled in from a workarea, so a new run may replace them.
+        self._auto_setup: Dict[str, str] = {}
+        self._profile_defaults: Dict[str, str] = {}
+        self._last_profile = ""
+        self._restoring = False
+        self._filling = False
         self._script_dir = ""
         self._log_path = ""
         self._log_offset = 0
@@ -258,6 +272,14 @@ class VisualizerPanel(QWidget):
         self.cfg_edit.textChanged.connect(self._on_input_changed)
         form.addRow("Config (-cfg):", self.cfg_edit)
 
+        self.setup_note = QLabel("")
+        self.setup_note.setWordWrap(True)
+        self.setup_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        theme.set_css(self.setup_note, "color: #777;")
+        self.setup_note.setVisible(False)
+        form.addRow("", self.setup_note)
+        self._setup_form = form
+
         self.ward_row = _PathRow(directory=True)
         self.ward_row.edit.setPlaceholderText(
             "optional — defaults to the working directory of the setup shell")
@@ -298,7 +320,9 @@ class VisualizerPanel(QWidget):
         return box
 
     def _on_heavy_toggled(self, checked: bool) -> None:
-        self.heavy_note.setVisible(checked)
+        profile = self.current_profile()
+        self.heavy_note.setVisible(
+            checked and (profile is None or profile.heavy_enabled))
         self._on_input_changed()
 
     def reset_licence(self) -> None:
@@ -333,22 +357,45 @@ class VisualizerPanel(QWidget):
         run_form.setContentsMargins(0, 0, 0, 0)
         run_row = QHBoxLayout()
         self.run_dir_row = _PathRow(directory=True)
+        self.run_dir_row.edit.setPlaceholderText(
+            "the run's workarea, run folder or ATPG mode folder")
         run_row.addWidget(self.run_dir_row, 1)
         self.fill_btn = QPushButton("Fill paths")
         self.fill_btn.setToolTip(
-            "Search the run directory using the profile's patterns and fill in "
-            "the paths below. Each one stays editable.")
+            "Find the ATPG run under this folder, then fill in the project "
+            "setup and the paths below from it. Each one stays editable.")
         self.fill_btn.clicked.connect(self.on_fill_from_run_dir)
         run_row.addWidget(self.fill_btn, 0)
         run_holder = QWidget()
         run_holder.setLayout(run_row)
         run_form.addRow("Run directory:", run_holder)
+
+        self.atpg_mode_combo = QComboBox()
+        self.atpg_mode_combo.setToolTip(
+            "This run holds several ATPG modes; pick the one to open.")
+        self.atpg_mode_combo.currentIndexChanged.connect(self._on_atpg_mode_picked)
+        run_form.addRow("ATPG mode:", self.atpg_mode_combo)
+
+        self.phase_combo = QComboBox()
+        self.phase_combo.setToolTip(
+            "The ATPG phase whose flat model (and patterns, when loaded) "
+            "is opened.")
+        self.phase_combo.currentIndexChanged.connect(self._on_phase_picked)
+        run_form.addRow("ATPG phase:", self.phase_combo)
+        self.run_form = run_form
+        run_form.setRowVisible(self.atpg_mode_combo, False)
+        run_form.setRowVisible(self.phase_combo, False)
         layout.addWidget(self.run_dir_widget)
 
         self.paths_widget = QWidget()
         self.paths_form = QFormLayout(self.paths_widget)
         self.paths_form.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.paths_widget)
+
+        self.options_widget = QWidget()
+        self.options_layout = QVBoxLayout(self.options_widget)
+        self.options_layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.options_widget)
 
         self.use_analysis_faults = QCheckBox(
             "Use the fault list from the analysis inputs")
@@ -607,14 +654,77 @@ class VisualizerPanel(QWidget):
         self.launch_btn.setEnabled(not profile.is_template)
         self.launch_btn.setToolTip(
             self._template_message(profile) if profile.is_template else "")
-        if not self.proj_edit.text().strip():
-            self.proj_edit.setText(profile.psetup.proj)
-        if not self.cfg_edit.text().strip():
-            self.cfg_edit.setText(profile.psetup.cfg)
-        self._fill_licence_default()
+        previous, auto = self._profile_defaults, self._auto_setup
+        changed = bool(self._last_profile) and self._last_profile != profile.name
+        licence = profile_licence(profile)
+        self._set_if_default(self.proj_edit, profile.psetup.proj,
+                             [previous.get("proj", ""), auto.get("proj", "")])
+        self._set_if_default(self.cfg_edit, profile.psetup.cfg,
+                             [previous.get("cfg", ""), auto.get("cfg", "")])
+        self._set_if_default(self.licence_edit, licence,
+                             [previous.get("licence", "")])
+        self._profile_defaults = {"proj": profile.psetup.proj,
+                                  "cfg": profile.psetup.cfg, "licence": licence}
+        self._last_profile = profile.name
+        if changed:
+            # The other project's workarea record does not apply to this one.
+            self._clear_ward_setup()
+        self._setup_form.setRowVisible(self.heavy_check, profile.heavy_enabled)
+        self.heavy_note.setVisible(
+            profile.heavy_enabled and self.heavy_check.isChecked())
+        self._rebuild_options(profile)
         self._rebuild_path_rows(profile)
+        self._set_phases(profile, self.run_dir_row.path())
         self.refresh_preview()
         self._notify_config_changed()
+        if (changed and not self._restoring and self.mode_run_dir.isChecked()
+                and self.run_dir_row.path()):
+            self.on_fill_from_run_dir(match=False)
+
+    @staticmethod
+    def _set_if_default(edit: QLineEdit, value: str, defaults: List[str]) -> None:
+        """Put *value* in *edit* unless the user typed something of their own."""
+        text = edit.text().strip()
+        if not text or text in [d for d in defaults if d]:
+            edit.setText(value)
+
+    def _rebuild_options(self, profile: ToolProfile) -> None:
+        previous = {k: c.isChecked() for k, c in self._option_checks.items()}
+        while self.options_layout.count():
+            widget = self.options_layout.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+        self._option_checks = {}
+        for option in profile.options:
+            check = QCheckBox(option.label)
+            check.setToolTip(option.tooltip)
+            check.setChecked(previous.get(option.key, option.default))
+            check.toggled.connect(self._on_option_toggled)
+            self.options_layout.addWidget(check)
+            self._option_checks[option.key] = check
+
+    def current_options(self) -> Dict[str, bool]:
+        return {key: check.isChecked()
+                for key, check in self._option_checks.items()}
+
+    def _on_option_toggled(self, _checked: bool) -> None:
+        self._sync_option_rows()
+        if not self._restoring:
+            self._fill_rows(only_empty=True)
+        self.refresh_preview()
+        self._notify_config_changed()
+
+    def _sync_option_rows(self) -> None:
+        profile = self.current_profile()
+        if profile is None:
+            return
+        options = self.current_options()
+        for entry in profile.commands.load:
+            row = self._path_rows.get(entry.key)
+            if row is not None and entry.option:
+                self.paths_form.setRowVisible(
+                    row, bool(options.get(entry.option, False)))
 
     def _rebuild_path_rows(self, profile: ToolProfile) -> None:
         """Rebuild the path form for this profile, keeping values by key."""
@@ -623,7 +733,9 @@ class VisualizerPanel(QWidget):
             self.paths_form.removeRow(0)
         self._path_rows = {}
         for entry in profile.commands.load:
-            row = _PathRow()
+            if not entry.takes_path:
+                continue
+            row = _PathRow(directory=entry.kind == KIND_DIR)
             row.changed.connect(self._on_input_changed)
             row.set_path(previous.get(entry.key, ""))
             label = entry.label or entry.key
@@ -631,6 +743,7 @@ class VisualizerPanel(QWidget):
                 label += " (optional)"
             self.paths_form.addRow(f"{label}:", row)
             self._path_rows[entry.key] = row
+        self._sync_option_rows()
         self._apply_analysis_faults()
 
     # ------------------------------------------------------------------
@@ -697,6 +810,7 @@ class VisualizerPanel(QWidget):
     def current_inputs(self) -> VisualizerInputs:
         paths = {key: row.path() for key, row in self._path_rows.items()
                  if row.path()}
+        profile = self.current_profile()
         return VisualizerInputs(
             proj=self.proj_edit.text().strip(),
             cfg=self.cfg_edit.text().strip(),
@@ -704,25 +818,191 @@ class VisualizerPanel(QWidget):
             licence_server=self.licence_edit.text().strip(),
             paths=paths,
             extra_commands=list(self._extra_commands),
-            heavy=self.heavy_check.isChecked(),
+            heavy=(self.heavy_check.isChecked()
+                   and (profile is None or profile.heavy_enabled)),
+            setup_executable=self._setup_executable,
+            run_dir=self.run_dir_row.path(),
+            phase=self.current_phase(),
+            options=self.current_options(),
         )
 
-    def on_fill_from_run_dir(self, from_guess: bool = False) -> bool:
-        """Fill the design paths from the run directory.
+    # -- the run directory ------------------------------------------------
+    def current_phase(self) -> str:
+        profile = self.current_profile()
+        if profile is None or not profile.phases.glob:
+            return ""
+        return self.phase_combo.currentText().strip()
+
+    def _set_phases(self, profile: ToolProfile, run_dir: str,
+                    wanted: str = "") -> None:
+        spec = profile.phases
+        self.run_form.setRowVisible(self.phase_combo, bool(spec.glob))
+        phases = phases_in_run(profile, run_dir) if spec.glob else []
+        if spec.glob and not phases and spec.default:
+            phases = [spec.default]
+        current = wanted or self.phase_combo.currentText() or spec.default
+        self.phase_combo.blockSignals(True)
+        self.phase_combo.clear()
+        self.phase_combo.addItems(phases)
+        for choice in (current, spec.default):
+            if choice in phases:
+                self.phase_combo.setCurrentIndex(phases.index(choice))
+                break
+        self.phase_combo.blockSignals(False)
+
+    def _on_phase_picked(self, _index: int) -> None:
+        profile = self.current_profile()
+        if profile is None or self._restoring or self._filling:
+            return
+        keys = [e.key for e in profile.commands.load
+                if any(PHASE_PLACEHOLDER in g for g in e.run_dir_globs)]
+        self._fill_rows(keys=keys)
+        self.refresh_preview()
+        self._notify_config_changed()
+
+    def _set_atpg_modes(self, modes: List[str], current: str) -> None:
+        self._atpg_modes = list(modes)
+        self.atpg_mode_combo.blockSignals(True)
+        self.atpg_mode_combo.clear()
+        for mode in modes:
+            self.atpg_mode_combo.addItem(os.path.basename(mode), mode)
+        index = self.atpg_mode_combo.findData(current)
+        if index >= 0:
+            self.atpg_mode_combo.setCurrentIndex(index)
+        self.atpg_mode_combo.blockSignals(False)
+        self.run_form.setRowVisible(self.atpg_mode_combo, len(modes) > 1)
+
+    def _on_atpg_mode_picked(self, _index: int) -> None:
+        mode = self.atpg_mode_combo.currentData()
+        if not mode or self._filling or mode == self.run_dir_row.path():
+            return
+        self.run_dir_row.set_path(str(mode))
+        self.on_fill_from_run_dir(match=False)
+
+    def _resolve_run_dir(self, from_guess: bool) -> str:
+        """Turn whatever folder was entered into the ATPG mode folder."""
+        run_dir = self.run_dir_row.path()
+        modes = find_run_modes(run_dir) if run_dir else []
+        if modes:
+            here = os.path.abspath(run_dir)
+            if modes == [here]:
+                # Offer the other modes of the same run as well.
+                siblings = find_run_modes(os.path.dirname(here))
+                if here in siblings:
+                    modes = siblings
+            if here not in modes:
+                picked = self.atpg_mode_combo.currentData()
+                here = picked if picked in modes else modes[0]
+            if here != run_dir:
+                automatic = from_guess or run_dir == self._auto_run_dir
+                run_dir = here
+                self.run_dir_row.set_path(run_dir)
+                if automatic:
+                    self._auto_run_dir = run_dir
+        self._set_atpg_modes(modes, run_dir)
+        return run_dir
+
+    def _clear_ward_setup(self) -> None:
+        self._setup_executable = ""
+        self._auto_setup = {}
+        self.setup_note.setVisible(False)
+
+    def _apply_ward_setup(self, profile: ToolProfile, run_dir: str) -> None:
+        """Take the project, config and setup version the workarea recorded."""
+        setup = read_ward_setup(profile, run_dir) if run_dir else None
+        if setup is None:
+            self._clear_ward_setup()
+            return
+        previous = self._auto_setup
+        for edit, value, key in ((self.proj_edit, setup.proj, "proj"),
+                                 (self.cfg_edit, setup.cfg, "cfg")):
+            if value:
+                self._set_if_default(
+                    edit, value,
+                    [self._profile_defaults.get(key, ""), previous.get(key, "")])
+        self._setup_executable = setup.executable
+        self._auto_setup = {"proj": setup.proj, "cfg": setup.cfg}
+        note = f"Project setup taken from the workarea's own record: {setup.path}."
+        if setup.executable and setup.executable != profile.psetup.executable:
+            note += f"  Setup wrapper: {setup.executable}."
+        if setup.note:
+            note += f"  Note: {setup.note}."
+        typed = self.proj_edit.text().strip()
+        if typed != setup.proj:
+            note += (f"  The form's project ({typed}) is not the workarea's "
+                     f"({setup.proj}).")
+        self.setup_note.setText(note)
+        self.setup_note.setVisible(True)
+
+    def _fill_rows(self, keys: Optional[List[str]] = None,
+                   only_empty: bool = False) -> None:
+        """Fill some path rows from the run directory, quietly."""
+        profile = self.current_profile()
+        run_dir = self.run_dir_row.path()
+        if profile is None or not run_dir or not os.path.isdir(run_dir):
+            return
+        found, _warnings = derive_paths_from_run_dir(
+            profile, run_dir, self.current_phase(), self.current_options())
+        for key, path in found.items():
+            row = self._path_rows.get(key)
+            if row is None or not row.isEnabled():
+                continue
+            if (keys is not None and key not in keys) or (only_empty and row.path()):
+                continue
+            row.set_path(path)
+
+    def set_run_folder(self, folder: str) -> bool:
+        """Point the form at an ATPG run and fill it from there."""
+        folder = (folder or "").strip()
+        if not folder:
+            return False
+        self.mode_run_dir.setChecked(True)
+        self.run_dir_row.set_path(folder)
+        self._auto_run_dir = folder
+        return self.on_fill_from_run_dir()
+
+    def on_fill_from_run_dir(self, from_guess: bool = False,
+                             match: bool = True) -> bool:
+        """Fill the project setup and the design paths from the run directory.
+
+        The directory may be the run's workarea or any folder of the run; it
+        is replaced by the ATPG mode folder found there. With *match*, the
+        profile follows the project the workarea was set up for.
 
         Returns True when every required design file was found.
         """
         profile = self.current_profile()
-        if profile is None:
+        if profile is None or self._filling:
             return False
-        run_dir = self.run_dir_row.path()
-        found, warnings = derive_paths_from_run_dir(profile, run_dir)
+        self._filling = True
+        try:
+            return self._fill_from_run_dir(profile, bool(from_guess), match)
+        finally:
+            self._filling = False
+
+    def _fill_from_run_dir(self, profile: ToolProfile, from_guess: bool,
+                           match: bool) -> bool:
+        notes: List[str] = []
+        run_dir = self._resolve_run_dir(from_guess)
+        if match and run_dir:
+            matched = match_profile(self._profiles, run_dir)
+            if matched is not None and matched.name != profile.name:
+                self.select_profile(matched.name)
+                profile = self.current_profile() or profile
+                notes.append(f"Profile set to {profile.title}, the project "
+                             "this workarea was set up for.")
+        self._apply_ward_setup(profile, run_dir)
+        self._set_phases(profile, run_dir)
+        options = self.current_options()
+        found, warnings = derive_paths_from_run_dir(
+            profile, run_dir, self.current_phase(), options)
         for key, path in found.items():
             row = self._path_rows.get(key)
             if row is not None and row.isEnabled():
                 row.set_path(path)
         missing = [e.label or e.key for e in profile.commands.load
-                   if e.required and e.key not in found
+                   if e.takes_path and e.required and e.key not in found
+                   and (not e.option or options.get(e.option, False))
                    and not (self._path_rows.get(e.key) is not None
                             and self._path_rows[e.key].path())]
         filled = ", ".join(sorted(found)) or "nothing"
@@ -744,6 +1024,8 @@ class VisualizerPanel(QWidget):
                            f"{run_dir}.  {message}")
         if warnings:
             message += "  " + "  ".join(warnings)
+        if notes:
+            message = "  ".join(notes) + "  " + message
         self._set_status(message, bool(missing or warnings))
         self.refresh_preview()
         return not missing
@@ -1438,11 +1720,23 @@ class VisualizerPanel(QWidget):
             "mode": "run_dir" if self.mode_run_dir.isChecked() else "individual",
             "use_analysis_faults": self.use_analysis_faults.isChecked(),
             "heavy_mode": self.heavy_check.isChecked(),
+            "phase": self.phase_combo.currentText().strip(),
+            "options": self.current_options(),
+            "setup_executable": self._setup_executable,
+            "auto_setup": dict(self._auto_setup),
         }
 
     def _apply_form_config(self, cfg: Dict[str, Any]) -> None:
         if not isinstance(cfg, dict):
             return
+        self._restoring = True
+        try:
+            self._restore_form(cfg)
+        finally:
+            self._restoring = False
+        self.refresh_preview()
+
+    def _restore_form(self, cfg: Dict[str, Any]) -> None:
         name = str(cfg.get("profile", ""))
         if name:
             # A saved selection of the template is a stale default from before
@@ -1471,11 +1765,21 @@ class VisualizerPanel(QWidget):
         self.use_analysis_faults.setChecked(
             bool(cfg.get("use_analysis_faults", True)))
         self.heavy_check.setChecked(bool(cfg.get("heavy_mode", False)))
+        for key, value in dict(cfg.get("options") or {}).items():
+            check = self._option_checks.get(str(key))
+            if check is not None:
+                check.setChecked(bool(value))
+        self._setup_executable = str(cfg.get("setup_executable", ""))
+        self._auto_setup = {str(k): str(v) for k, v in
+                            dict(cfg.get("auto_setup") or {}).items()}
+        profile = self.current_profile()
+        if profile is not None:
+            self._set_phases(profile, self.run_dir_row.path(),
+                             wanted=str(cfg.get("phase", "")))
         for key, value in dict(cfg.get("paths") or {}).items():
             row = self._path_rows.get(str(key))
             if row is not None:
                 row.set_path(str(value))
-        self.refresh_preview()
 
     def export_settings(self) -> Dict[str, Any]:
         """Serialise the form and the saved configurations for persistence.

@@ -149,6 +149,14 @@ DEFAULT_CONSTRAINT_DIRECTIVES: Dict[str, str] = {
     "add_nofaults": "nofault",
     "delete_nofaults": "nofault",
     "set_abort_limit": "limit",
+    # Tool settings: recognised so they are not counted as unknown, and never
+    # read as naming a design object.
+    "set_timing_exceptions_handling": "setting",
+    "set_ijtag_retargeting_options": "setting",
+    "set_load_unload_timing_options": "setting",
+    "set_dofile_abort": "setting",
+    "set_output_masks": "setting",
+    "set_pattern_type": "setting",
     # Free-form dialects kept from the original keyword parser.
     "force": "force",
     "constant": "constant",
@@ -217,18 +225,22 @@ DEFAULT_WAIVER_SUBCLASS_PATTERNS = ["*.DISPOSITION", "*.DISPOSED", "*.DISP",
 
 #: Files that look like a complete fault list.
 DEFAULT_FAULT_LIST_FILE_PATTERNS = ["*.mtfi", "*.mtfi.*", "*faults*",
-                                    "*.flt", "*.flt.*", "*.fault", "*.fault.*"]
+                                    "*.flt", "*.flt.*", "*.fault", "*.fault.*",
+                                    "*.flist", "*.flist.*"]
 
 #: Files that hold only the waived block or another partial slice, never the
 #: whole population. Excluded from candidacy so a 40 KB waiver list is never
 #: mistaken for the fault list of the design.
-DEFAULT_PARTIAL_FAULT_FILE_PATTERNS = ["*disp_faults*", "*_disp_*",
-                                       "*.disposition.*", "*_orig.*",
+DEFAULT_PARTIAL_FAULT_FILE_PATTERNS = ["*disp_faults*", "*dispo_faults*",
+                                       "*_disp_*", "*.au.disposition.*",
+                                       "*.disposition.faults*", "*_orig.*",
                                        "*.detected.*", "*.del.*", "*.dt.*"]
 
 #: Names suggesting the final, post-disposition list. ``fd`` is the fault
-#: disposition tag; the rest are the usual final/full spellings.
+#: disposition tag and ``disposition.flist`` the complete list written after
+#: that step; the rest are the usual final/full spellings.
 DEFAULT_DISPOSITION_FILE_PATTERNS = ["*.fd", "*.fd.*", "*fault*.fd*",
+                                     "*.disposition.flist*",
                                      "*final*", "*post_disp*", "*postdisp*"]
 
 #: Names carrying a per-phase tag. The capture group is the phase number, used
@@ -245,10 +257,42 @@ DEFAULT_FAULT_LIST_DIR_GLOBS = ["faultlist", "*/faultlist", "*/*/faultlist",
 DEFAULT_CONSTRAINT_FILE_GLOBS = ["{stem}.do", "atpg_files/{stem}.do",
                                  "*/atpg_files/{stem}.do",
                                  "*/*/atpg_files/{stem}.do",
-                                 "*/*/*/atpg_files/{stem}.do"]
+                                 "*/*/*/atpg_files/{stem}.do",
+                                 "collateral/dofiles/{stem}.user_constraints.do",
+                                 "dofiles/{stem}.user_constraints.do"]
 
 #: How many folders above the netlist the input search climbs.
 DEFAULT_DISCOVERY_MAX_LEVELS = 3
+
+#: Where an ATPG mode folder (the one holding the fault lists and the tool
+#: database) sits below a folder the user points at; tried in order, the
+#: first pattern that matches wins. ``""`` is the folder itself.
+DEFAULT_RUN_MODE_GLOBS = ["", "*", "WORK/*", "sage/WORK/*",
+                          "sage_atpg/sage/WORK/*",
+                          "*/sage_atpg/sage/WORK/*",
+                          "*/*/sage_atpg/sage/WORK/*",
+                          "runs/*/*/sage_atpg/sage/WORK/*"]
+
+#: A folder is an ATPG mode folder when it holds one of these sub-folders.
+DEFAULT_RUN_MODE_MARKERS = ["faultlist", "tsdb_outdir"]
+
+#: Where the design netlist sits relative to a mode folder; first match wins.
+DEFAULT_NETLIST_FILE_GLOBS = ["netlist/*", "../../../*", "../../netlist/*",
+                              "../../../collateral/netlist/*"]
+
+#: Netlist-looking files that only wrap or abstract the design.
+DEFAULT_NETLIST_EXCLUDE_PATTERNS = ["*combined_netlist*", "*graybox*"]
+
+#: Reports in which the ATPG tool lists the constraints it applied, relative
+#: to the ATPG mode folder. A file name may carry a phase tag
+#: (``phase_file_patterns``); one report per phase is then expected.
+DEFAULT_PIN_CONSTRAINT_REPORT_GLOBS = ["reports/*pin_constraints_report.txt",
+                                       "reports/*.input_constraints.rpt"]
+DEFAULT_ATPG_CONSTRAINT_REPORT_GLOBS = [
+    "reports/*atpg_constraints_report.txt"]
+
+#: Constraint reports of a step that generates no patterns.
+DEFAULT_CONSTRAINT_REPORT_EXCLUDE_PATTERNS = ["*.dbg.*"]
 
 
 def _lower_list(values: Any, default: List[str]) -> List[str]:
@@ -294,6 +338,16 @@ class AnalysisConfig:
             constraints are looked for, relative to the netlist's folder and
             its ancestors, when the GUI fills them in from the netlist.
         discovery_max_levels: How far above the netlist that search climbs.
+        run_mode_globs / run_mode_markers: How an ATPG mode folder is found
+            below (or recognised at) a run folder the user points at.
+        netlist_file_globs / netlist_exclude_patterns: Where the design
+            netlist sits relative to a mode folder, and which netlist-looking
+            files are skipped.
+        use_constraint_reports: Read the constraints the ATPG tool reported
+            it applied, when the run holds such reports.
+        pin_constraint_report_globs / atpg_constraint_report_globs /
+            constraint_report_exclude_patterns: Where those reports sit
+            relative to the mode folder, and which are skipped.
         unknown_class_threshold_pct: Share of records that may carry an
             unrecognised fault class before parsing fails outright.
         unknown_class_fatal: Whether breaching that threshold raises.
@@ -343,6 +397,22 @@ class AnalysisConfig:
     constraint_file_globs: List[str] = field(
         default_factory=lambda: list(DEFAULT_CONSTRAINT_FILE_GLOBS))
     discovery_max_levels: int = DEFAULT_DISCOVERY_MAX_LEVELS
+    run_mode_globs: List[str] = field(
+        default_factory=lambda: list(DEFAULT_RUN_MODE_GLOBS))
+    run_mode_markers: List[str] = field(
+        default_factory=lambda: list(DEFAULT_RUN_MODE_MARKERS))
+    netlist_file_globs: List[str] = field(
+        default_factory=lambda: list(DEFAULT_NETLIST_FILE_GLOBS))
+    netlist_exclude_patterns: List[str] = field(
+        default_factory=lambda: list(DEFAULT_NETLIST_EXCLUDE_PATTERNS))
+    use_constraint_reports: bool = True
+    pin_constraint_report_globs: List[str] = field(
+        default_factory=lambda: list(DEFAULT_PIN_CONSTRAINT_REPORT_GLOBS))
+    atpg_constraint_report_globs: List[str] = field(
+        default_factory=lambda: list(DEFAULT_ATPG_CONSTRAINT_REPORT_GLOBS))
+    constraint_report_exclude_patterns: List[str] = field(
+        default_factory=lambda: list(
+            DEFAULT_CONSTRAINT_REPORT_EXCLUDE_PATTERNS))
 
     unknown_class_threshold_pct: float = 0.1
     unknown_class_fatal: bool = True
@@ -558,9 +628,16 @@ class AnalysisConfig:
                      "waiver_subclass_patterns", "fault_list_file_patterns",
                      "partial_fault_file_patterns",
                      "disposition_file_patterns", "phase_file_patterns",
-                     "fault_list_dir_globs", "constraint_file_globs"):
+                     "fault_list_dir_globs", "constraint_file_globs",
+                     "run_mode_globs", "run_mode_markers",
+                     "netlist_file_globs", "netlist_exclude_patterns",
+                     "pin_constraint_report_globs",
+                     "atpg_constraint_report_globs",
+                     "constraint_report_exclude_patterns"):
             if name in data:
-                incoming = [str(v) for v in data[name] if str(v).strip()]
+                # "" is meaningful in run_mode_globs: the folder itself.
+                incoming = [str(v) for v in data[name]
+                            if str(v).strip() or name == "run_mode_globs"]
                 base = [] if replace else list(getattr(cfg, name))
                 for item in incoming:
                     if item not in base:
@@ -578,6 +655,7 @@ class AnalysisConfig:
             ("unknown_class_fatal", bool),
             ("unresolved_constraint_fatal", bool),
             ("unmapped_object_fatal", bool),
+            ("use_constraint_reports", bool),
         ):
             if name in data:
                 try:

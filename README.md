@@ -91,9 +91,17 @@ runs it in its own terminal. The session is detached, so it outlives the
 application and the tool prompt stays usable after the viewer appears.
 
 Projects are **data**: one JSON file per project in `profiles/`, so adding a
-project needs no code change. The shipped `profiles/ttlc.json` is a complete
-TTLC profile (project setup, licence servers, `tessent -shell` path), so a
-fresh clone can launch the viewer after at most a few edits. Point
+project needs no code change. Two complete profiles are shipped,
+`profiles/ttlc.json` (TTLC) and `profiles/hml.json` (HML): project setup,
+licence servers, `tessent -shell` path and the commands that reload a run.
+You normally do not choose between them: give the tab an ATPG run directory
+at any level (workarea, run folder or ATPG mode folder) and it reads the
+setup command the workarea recorded for itself (`sd.reopen`), selects the
+profile of that project, and takes the project, config and setup version from
+the record. The HML session reloads a closed SAGE run &mdash; tool database,
+ICL, PDL, flat model of the chosen ATPG phase and the fault list &mdash; with
+the patterns and the team's debug procedures as two options that are off by
+default. Point
 `$ATPG_TOOL_PROFILES` at your own directory, or use **Load profile&hellip;** in
 the tab to import a JSON file into `~/.atpg_debug_agent/profiles`. See
 [profiles/README.md](profiles/README.md) for the schema.
@@ -241,6 +249,7 @@ it, or pass `config=` to `run_analysis`.
 | `tie_low_patterns` | `tielo, tilo, tiel, tlo\b, tie0, logic0, const0` | Tie-low cell naming (regex) |
 | `constraint_directives` | Tessent `add_*` / `set_*` set | Dofile directive → constraint kind |
 | `constraint_value_codes` | `C0/C1/CX`, `T0/T1/TX`, `0/1/X` | Constraint value token → logical value |
+| `use_constraint_reports` | `true` | Read the constraints Tessent reported it applied, when the run folder holds those reports |
 | `replace_defaults` | `false` | Replace the defaults instead of merging into them |
 
 Maps and lists are **merged** into the defaults, so a partition only names what
@@ -298,6 +307,25 @@ and are labelled as such.
 
 ## Installation
 
+### Single-prompt installation (VS Code chat)
+
+Paste this into a VS Code chat in agent mode, with the folder you want the
+tool in open. The assistant follows
+[Install everything inside the clone](#install-everything-inside-the-clone)
+below, so nothing has to be typed by hand:
+
+```text
+Take this github repo: https://github.com/talzilbe/ATPG_Coverage_Debug_Agent
+
+Clone it to the current directory.
+Go over the README file in the repo and install all the "Agent Smith" requirements and addons.
+Make sure the CLI is installed and the paths in the GUI are filled with the local installation.
+Once you are done - open the GUI.
+```
+
+When the GUI is open, sign in once: see
+[Signing in to GitHub Copilot](#signing-in-to-github-copilot).
+
 ### Prerequisites
 
 - **Python 3.11+** (developed and tested on CPython 3.11).
@@ -347,6 +375,44 @@ pip install -r requirements.txt
 The CLI and the analysis engine work without `networkx`/`pandas`; only the GUI
 strictly needs `PySide6`.
 
+### Install everything inside the clone
+
+The whole tool, including the GitHub Copilot CLI that Agent Smith uses, fits
+inside the clone. These commands work in bash and in tcsh:
+
+```sh
+git clone https://github.com/talzilbe/ATPG_Coverage_Debug_Agent.git
+cd ATPG_Coverage_Debug_Agent
+
+# Python environment and packages
+python3.11 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+# GitHub Copilot CLI, inside the clone (tools/ is git-ignored); Linux x64
+mkdir -p tools/copilot-cli
+curl -fsSL https://github.com/github/copilot-cli/releases/latest/download/copilot-linux-x64.tar.gz | tar -xz -C tools/copilot-cli
+tools/copilot-cli/copilot --version
+
+# Open the GUI
+.venv/bin/python -m atpg_coverage_debug_agent
+```
+
+- On another platform, GitHub's install script does the same with
+  `curl -fsSL https://gh.io/copilot-install | env PREFIX="$PWD/tools/copilot-cli" bash`
+  (it asks whether to add the folder to your `PATH`; answer `N`), and
+  `npm install --prefix tools/copilot-cli @github/copilot` works where npm is
+  available.
+- **The GUI fills in both paths by itself.** On the Agent Smith tab,
+  **Copilot CLI** shows the `copilot` found under `tools/copilot-cli/`
+  (`copilot`, `bin/copilot` or `node_modules/.bin/copilot`) and **CLI home**
+  shows `copilot-home/` in the clone, or `$COPILOT_HOME` when that is set.
+  Nothing has to be typed or browsed for.
+- A CLI path saved by an earlier installation (in
+  `~/.atpg_debug_agent/settings.json`) is kept only while that file still
+  exists; otherwise the copy in this clone is used.
+- The last step left is the one-time sign-in:
+  [Signing in to GitHub Copilot](#signing-in-to-github-copilot).
+
 ---
 
 ## Running the GUI
@@ -357,7 +423,12 @@ python -m atpg_coverage_debug_agent
 
 Then:
 
-1. Browse to the **netlist**, **fault list**, and (optionally) **constraints**.
+1. Click **Open run folder&hellip;** and pick an ATPG run &mdash; its
+   workarea, its run folder or one ATPG mode folder. The **netlist**,
+   **fault list** and **constraints** boxes and the Tessent Visualizer tab
+   are filled in from it (TTLC and HML run layouts are both recognised). Or
+   browse to the three files yourself; entering the netlist alone also fills
+   the other two from its run folder.
    To see what the tool does, load the `demo_*` files from `sample_data/`.
 2. Optionally pick an **output directory**.
 3. Click **Analyze**. Analysis runs on a worker thread; progress is shown in the
@@ -442,7 +513,10 @@ backend — the OpenAI-compatible **HTTP** backend needs no CLI at all.
 
 **Prerequisite:** Node.js 18+ and npm (for the npm install method).
 
-Install it with **one** of the following:
+The simplest place for it is inside the clone, where the GUI finds it without
+any path being set: see
+[Install everything inside the clone](#install-everything-inside-the-clone).
+To install it system-wide instead, use **one** of the following:
 
 ```bash
 # 1) npm (recommended) — puts a `copilot` command on your PATH
@@ -470,10 +544,41 @@ set the **Copilot CLI** field to your `copilot` executable via **Browse…**
 (or leave it if `copilot` is already on your PATH), and authenticate once on the
 **Authentication** tab (see [Using Agent Smith](#using-agent-smith)).
 
-> **Authentication needs a Copilot-enabled GitHub account.** Use the
-> **Authentication** tab's device-code sign-in, or paste a **fine-grained PAT**
-> with the *Copilot Requests* permission. Classic `ghp_` tokens are **not**
-> supported.
+> **Authentication needs a Copilot-enabled GitHub account.** Paste a
+> **fine-grained token** with the *Copilot Requests* permission on the
+> **Authentication** tab (the main way), or use its browser sign-in. Classic
+> `ghp_` tokens are **not** supported.
+
+### Signing in to GitHub Copilot
+
+Needed once, and only for the GitHub Copilot CLI backend. The free Cth.ai
+models and the HTTP backend do not use it.
+
+**Option A - GitHub token (the main way).** Works on every host.
+
+1. In a browser, open <https://github.com/settings/personal-access-tokens/new>
+   (GitHub: your picture, **Settings**, **Developer settings**, **Personal
+   access tokens**, **Fine-grained tokens**, **Generate new token**).
+2. Give the token a name and an expiration date.
+3. Under **Permissions**, click **Add permissions** and select **Copilot
+   Requests**.
+4. Click **Generate token** and copy it. GitHub shows it only once.
+5. In the GUI open **Agent Smith**, then the **Authentication** sub-tab, and
+   paste it into **GitHub token** under Option A. Leave **Remember this token
+   for my account on this machine** ticked.
+6. Click **Check authentication**. *Authentication OK - the Copilot CLI is
+   ready to use* means you are signed in, now and on every later start.
+
+**Option B - sign in with a browser.** No token to create, but it needs a host
+with a system keychain.
+
+1. On the same sub-tab click **Sign in with device code...**.
+2. A one-time code and a URL appear in the box at the bottom. Open the URL in
+   a browser, sign in to GitHub, enter the code and authorise.
+3. Wait for *Signed in successfully*, then click **Check authentication**.
+
+If Option B reports that the token could not be saved (a host with no
+keychain), use Option A.
 
 ### Steps
 
@@ -481,12 +586,13 @@ set the **Copilot CLI** field to your `copilot` executable via **Browse…**
 2. Open the **Agent Smith** tab → set **Backend** to *GitHub Copilot CLI*.
 3. Set the **Copilot CLI** path to your `copilot` executable (use **Browse…**).
    Optionally pick a **CLI model** (`auto` is fine; the list is editable).
-4. Open the **Authentication** tab and sign in once (only for the CLI backend):
+4. Open the **Authentication** tab and sign in once (only for the CLI backend;
+   the steps are in [Signing in to GitHub Copilot](#signing-in-to-github-copilot)):
+   - paste a **fine-grained token** (with the *Copilot Requests* permission)
+     into **Option A**. Classic `ghp_` tokens are not supported; **or**
    - **Sign in with device code** — open the shown URL, enter the code. On a
-     headless host with no system keychain, instead run `copilot login` in a
-     terminal and **accept plaintext storage**; **or**
-   - paste a **fine-grained PAT** (with the *Copilot Requests* permission) into
-     **Option A**. Classic `ghp_` tokens are not supported.
+     headless host with no system keychain use Option A, or run
+     `copilot login` in a terminal and **accept plaintext storage**.
    - Click **Check authentication** to confirm.
 5. Tick **Agentic mode** and click **Run Agent Smith**. The analysis skills
    run and the agent produces its A–F diagnosis. (Untick it for a single-shot
@@ -672,6 +778,19 @@ reset rst_n
 block din
 scan_en = 0
 ```
+
+**Constraints the tool applied.** A real dofile is a program (loops,
+conditions, `get_ports` queries) that Tessent evaluates once per ATPG phase.
+When the fault list sits in a run folder whose `reports` folder holds Tessent's
+own constraint reports (`*pin_constraints_report.txt`,
+`*.input_constraints.rpt`, `*atpg_constraints_report.txt`, per phase where the
+flow writes them so), the applied constraints are read from there, with or
+without a constraint file. Each is listed with its value, the phases it held
+in and what set it (a line of the constraint file, or the flow). A constraint
+that held in only some phases is listed but never counted as blocking a fault.
+Set `use_constraint_reports` to `false` in the analysis config to switch this
+off; `pin_constraint_report_globs`, `atpg_constraint_report_globs` and
+`constraint_report_exclude_patterns` say where the reports are.
 
 See [sample_data/](sample_data) for complete examples. Two sets are shipped:
 

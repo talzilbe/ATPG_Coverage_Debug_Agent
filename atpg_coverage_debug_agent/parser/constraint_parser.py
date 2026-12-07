@@ -459,6 +459,13 @@ class _DofileParser:
                        conditional=conditional)
             return
 
+        if kind == "setting":
+            # Its arguments are option values ("on", "off"), not signals.
+            self._emit(command, kind=kind, directive=tokens[0],
+                       conditional=conditional,
+                       notes="tool setting; it constrains no design object")
+            return
+
         self._handle_directive(word, kind, tokens, command, conditional)
 
     def _handle_control(self, word: str, tokens: List[str], command: _Command,

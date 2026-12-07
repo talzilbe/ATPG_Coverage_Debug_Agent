@@ -1025,6 +1025,12 @@ def build_handoff_manifest(report: Any, max_faults: int,
         constraint_state = (
             f"fully_parsed ({total} directives)" if not unresolved else
             f"partially_parsed ({unresolved} of {total} unevaluated)")
+        applied = diag.get("applied") or {}
+        if applied:
+            constraint_state += (
+                f"; applied constraints read from the ATPG tool's reports "
+                f"({applied.get('pin', 0)} pin, {applied.get('atpg', 0)} ATPG, "
+                f"{applied.get('phase_specific', 0)} held in only some phases)")
 
     netlist_parsed = bool(getattr(getattr(report, "netlist", None),
                                   "modules", None))

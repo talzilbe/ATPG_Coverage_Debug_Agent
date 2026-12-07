@@ -11,7 +11,9 @@ import os
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
+from .analysis.applied_constraints import read_applied_constraints
 from .analysis.disposition import select_fault_list
+from .analysis.input_discovery import find_constraint_reports
 from .analysis.summarizer import build_report
 from .config.analysis_config import AnalysisConfig, resolve
 from .models import AnalysisReport
@@ -151,6 +153,28 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
                 f"Constraint file not found: {inputs.constraints_path}"
             )
 
+    # What the tool reported it applied outranks what the dofile appears to
+    # say: the dofile's loops and conditions were evaluated by the tool.
+    applied = None
+    reports = (find_constraint_reports(faults_path, config)
+               if config.use_constraint_reports else [])
+    if reports:
+        if progress:
+            progress(2, 5, "Reading the applied constraints")
+        applied = read_applied_constraints(reports)
+        warnings.extend(applied.warnings)
+        if applied.records:
+            constraints = applied.records + applied.label_origins(constraints)
+            if constraint_parse is not None and constraint_parse.unresolved_count:
+                kinds = " and ".join(
+                    f"{'ATPG' if kind == 'atpg' else kind} constraints"
+                    for kind in sorted(applied.phases, reverse=True))
+                warnings.append(
+                    f"The {kinds} the ATPG tool applied were read from its "
+                    f"own report(s) in {os.path.dirname(applied.files[0])}, "
+                    f"so the unevaluated constraint-file directives hide "
+                    f"none of that kind.")
+
     if progress:
         progress(3, 5, "Running analysis")
     from .analysis.analysis_cache import AnalysisCache
@@ -159,7 +183,8 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
                           progress=progress, config=config,
                           faults_path=faults_path,
                           fault_list_candidates=candidates,
-                          cache=cache)
+                          cache=cache,
+                          locate=applied.locate if applied else None)
     if cache is not None:
         cache.save()
 
@@ -176,6 +201,14 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
     report.class_diagnostics = fault_parse.unrecognised
     report.constraint_diagnostics = (constraint_parse.summary()
                                      if constraint_parse else None)
+    if applied is not None and applied.records:
+        report.constraint_diagnostics = dict(
+            report.constraint_diagnostics
+            or {"files": [], "directives": 0, "resolved": 0, "unresolved": 0,
+                "expanded_objects": 0, "unrecognised": None})
+        report.constraint_diagnostics["applied"] = applied.summary()
+        report.sources["constraint_reports"] = os.path.dirname(
+            applied.files[0])
     report.analysis_config = config.documented_patterns()
     from .analysis.netlist_digest import build_digest
     try:

@@ -117,7 +117,9 @@ explanation.</p>
     <code>AU.TC</code>) are preserved.</td></tr>
 <tr><td><b class="k">Constraints (optional .do)</b></td>
     <td>Tessent constraint / dofile commands (force, disable, clock, reset,
-    tie…). Used to attribute constraint-induced coverage loss.</td></tr>
+    tie…). Used to attribute constraint-induced coverage loss. When the run
+    folder holds Tessent's own constraint reports, those say what was applied
+    and this file says which of them it set (see <i>Input quality</i>).</td></tr>
 <tr><td><b class="k">Output dir</b></td>
     <td>Default folder for exported Markdown / CSV / JSON reports.</td></tr>
 </table>
@@ -126,12 +128,29 @@ explanation.</p>
 compression and size), <span style="color:#a05000">!</span> readable but
 unexpected, <span style="color:#c62828">&#10007;</span> missing or unreadable.
 Analyze refuses to start while a box is red, and says why.</p>
+<p><b>Start from the run folder.</b> <b class="k">Open run folder&hellip;</b>
+(under the boxes, also <b>File &rarr; Open Run Folder&hellip;</b>,
+<code>Ctrl+Shift+O</code>, or drop the folder on the window) takes an ATPG run
+and fills everything from it: the <b>Netlist</b>, <b>Fault list</b> and
+<b>Constraints</b> boxes, and the whole <b>Tessent Visualizer</b> tab. Pick
+the run's workarea, its run folder, the <code>WORK</code> area or one ATPG mode
+folder (the one holding <code>faultlist</code> and <code>tsdb_outdir</code>);
+any of them finds the same run. The netlist is taken from the mode's
+<code>netlist</code> folder or, in flows that keep it outside, from the run
+folder; the constraints from <code>proj_common/atpg_files/&lt;design&gt;.do</code>
+or <code>collateral/dofiles/&lt;design&gt;.user_constraints.do</code>. When the
+run holds several ATPG modes the most recently written one is opened and
+<b class="k">ATPG mode &#9662;</b> appears beside the button to open another.
+A box the run has no file for is emptied, so nothing from a previous design
+is left behind.</p>
 <p><b>Filled in from the netlist.</b> When the netlist box holds a valid
 netlist, the app looks around its ATPG run folder (for example
 <code>WORK/&lt;recipe&gt;/faultlist</code> and
 <code>proj_common/atpg_files/&lt;design&gt;.do</code>) and fills in the
 <b>Fault list</b> and <b>Constraints</b> boxes. The final fault list
-(<code>.fd</code> in its name) is preferred, then the latest phase; partial
+(<code>.fd</code> in its name, or the <code>.disposition.flist</code> written
+after fault disposition) is preferred, then the latest phase, and of two
+formats of the same list the MTFI one; partial
 lists such as <code>.del</code>, <code>.detected</code> and disposition slices
 are never picked. A grey note under the box says why that file was chosen and
 how many others are there; beside the fault list,
@@ -482,6 +501,22 @@ collections are all handled. A directive that cannot be evaluated is recorded
 as <b>unresolved</b> with its source line and counted &mdash; while that count
 is non-zero, a fault reported with no constraint hit is <b>not</b> proven
 unconstrained.</p>
+<p><b>Constraints Tessent applied.</b> A dofile is a program: its loops,
+conditions and <code>get_ports</code> queries are evaluated by Tessent, once
+per ATPG phase. When the fault list sits in a run folder whose
+<code>reports</code> folder holds Tessent's pin-constraint and
+ATPG-constraint reports (<code>*pin_constraints_report.txt</code>,
+<code>*.input_constraints.rpt</code>,
+<code>*atpg_constraints_report.txt</code>, one per phase where the flow writes
+them so), the analysis reads the applied constraints from there &mdash; no
+extra box to fill, with or without a constraint file. Each one is shown with
+its value, the phases it held in and what set it: a line of your constraint
+file, or the flow. A constraint that held in only some phases, or with
+different values, is listed but not counted as blocking a fault, because a
+fault still undetected after every phase was not blocked by it. An ATPG
+constraint on a gate pin is named after the net that pin drives; one that
+cannot be placed in the netlist is listed and not matched. <i>Input
+quality</i> in the report gives the counts.</p>
 
 <h3>Configuration &mdash; onboarding a new partition</h3>
 <p>Nothing design-specific is written into the tool. The fault-class role map,
@@ -643,27 +678,70 @@ settings</b> to fold it yourself. The choice is remembered.</p>
       only, never written to disk).</li>
 </ul>
 
-<h3>Step 2 &mdash; authenticate (CLI backend only)</h3>
-<p>On the agent's <b>Authentication</b> sub-tab, use <b>either</b>:</p>
-<ul>
-  <li class="step"><b>Option A &mdash; GitHub token:</b> paste a fine-grained
-      PAT with the <i>Copilot Requests</i> permission (or an OAuth token).
-      Classic <code>ghp_</code> tokens are not supported. Leave
-      <b>Remember this token for my account on this machine</b> ticked and the
-      token is re-filled automatically on every later launch &mdash; it is kept
-      in the system keyring, or in an owner-only
-      <code>~/.atpg_debug_agent/credentials.json</code> under <i>your</i> home
-      directory. The store is per user, not per working directory: several
-      people can run this GUI on the same host from different directories and
-      each sees only their own token. It is never written to
-      <code>settings.json</code> and never into a saved report. Use
-      <b>Forget saved token</b> to delete it.</li>
-  <li class="step"><b>Option B &mdash; device login:</b> click <i>Sign in with
-      device code</i>, open the shown URL and enter the code.</li>
-</ul>
+<a name="signin"></a>
+<h3>Step 2 &mdash; sign in to GitHub Copilot (CLI backend only)</h3>
+<p>Agent Smith runs through the GitHub Copilot CLI, which works only for a
+signed-in, Copilot-enabled GitHub account. You sign in <b>once</b>, on the
+agent's <b>Authentication</b> sub-tab (next to the <i>Agent Smith</i> sub-tab).
+There are two ways; use <b>Option A</b> unless you have a reason not to. The
+free Cth.ai models and the HTTP backend do not need this step.</p>
+
+<p><b>Option A &mdash; GitHub token (the main way).</b> Works on every host,
+including remote ones with no keychain.</p>
+<ol>
+  <li class="step">In a browser, open
+      <code>https://github.com/settings/personal-access-tokens/new</code> and
+      sign in to GitHub. (By hand: your picture &rarr; <b>Settings</b> &rarr;
+      <b>Developer settings</b> &rarr; <b>Personal access tokens</b> &rarr;
+      <b>Fine-grained tokens</b> &rarr; <b>Generate new token</b>.)</li>
+  <li class="step">Give the token a name (for example <i>Agent Smith</i>) and
+      an expiration date.</li>
+  <li class="step">Under <b>Permissions</b>, click <b>Add permissions</b> and
+      select <b>Copilot Requests</b>. No other permission and no repository
+      access is needed.</li>
+  <li class="step">Click <b>Generate token</b> and copy the token. GitHub
+      shows it only this once; it starts with <code>github_pat_</code>.</li>
+  <li class="step">Back here, open <b>Agent Smith</b> &rarr;
+      <b>Authentication</b> and paste it into <b>GitHub token</b> under
+      <i>Option A</i>. Leave <b>Remember this token for my account on this
+      machine</b> ticked.</li>
+  <li class="step">Click <b>Check authentication</b>. After a few seconds the
+      line under the buttons reads <i>Authentication OK &mdash; the Copilot
+      CLI is ready to use</i>, and the readiness line on the Agent Smith
+      sub-tab shows you as signed in.</li>
+</ol>
+<p>From then on the token is filled in and checked by itself every time the
+GUI starts. It is kept in the system keyring, or in an owner-only
+<code>~/.atpg_debug_agent/credentials.json</code> under <i>your</i> home
+directory. The store is per user, not per working directory: several
+people can run this GUI on the same host from different directories and
+each sees only their own token. It is never written to
+<code>settings.json</code> and never into a saved report. <b>Forget saved
+token</b> deletes it. When the token expires the check fails: generate a new
+one and paste it over the old one.</p>
+<div class="warn">A classic token (it starts with <code>ghp_</code>) is not
+accepted, and neither is a fine-grained token without the <b>Copilot
+Requests</b> permission. <i>Not authenticated</i> after a check almost always
+means one of these two, or an expired token.</div>
+
+<p><b>Option B &mdash; sign in with a browser.</b> No token to create, but the
+host must have a system keychain to keep the sign-in.</p>
+<ol>
+  <li class="step">On the <b>Authentication</b> sub-tab click
+      <b>Sign in with device code&hellip;</b>.</li>
+  <li class="step">A one-time code and a URL appear in the box at the bottom
+      of the tab (the URL is normally
+      <code>https://github.com/login/device</code>).</li>
+  <li class="step">Open the URL in any browser &mdash; it does not have to be
+      on this host &mdash; sign in to GitHub, type the code and approve the
+      request.</li>
+  <li class="step">Wait for <i>Signed in successfully</i> under the buttons,
+      then click <b>Check authentication</b> to confirm.
+      <b>Cancel sign-in</b> stops a sign-in you do not want to finish.</li>
+</ol>
 <div class="warn">On a headless host with no keychain, the browser login can
-succeed but fail to <b>save</b> the token &mdash; use Option A there. Use
-<b>Check authentication</b> to confirm you are signed in.</div>
+succeed but fail to <b>save</b> the token; the tab then says <i>Login
+succeeded but the token could NOT be saved</i>. Use Option A there.</div>
 
 <h3>Free Cth.ai models (Gemini and open-source) &mdash; no Copilot cost</h3>
 <p>The <b>CLI model</b> list starts with a <b>Free &middot; Cth.ai</b> group:
@@ -1147,9 +1225,17 @@ config or workarea differs from the form, it is still used, with a warning.</p>
     profile&hellip;</b> takes a profile JSON from anywhere on disk, checks it,
     copies it into <code>~/.atpg_debug_agent/profiles</code> so it is found
     again next time, and selects it. <code>$ATPG_TOOL_PROFILES</code> can also
-    point at your own directory to add or override one.</td></tr>
+    point at your own directory to add or override one. You rarely pick it
+    yourself: when a run directory is filled in, the profile follows the
+    project that run's workarea was set up for. Choosing another one
+    afterwards is respected.</td></tr>
 <tr><td><b class="k">Project</b>, <b class="k">Config</b></td><td>Passed to the
-    setup wrapper. Pre-filled from the profile; override per run.</td></tr>
+    setup wrapper. Taken from the run's own workarea, which records the setup
+    command it was created with (<code>sd.reopen</code>), together with the
+    version of the setup wrapper; a grey note under the fields names the
+    record. The profile's values are used when there is no record. A value
+    you typed yourself is kept, and the note says when it differs from the
+    workarea's.</td></tr>
 <tr><td><b class="k">Workarea</b></td><td>Optional. Leave it blank and the
     setup wrapper uses its own working directory.</td></tr>
 <tr><td><b class="k">Licence server</b></td><td>Pre-filled for everyone with the
@@ -1166,7 +1252,18 @@ config or workarea differs from the form, it is still used, with a warning.</p>
     list. If the ICL or flat model is not there, the status line says which is
     missing; type the run directory that holds them and press
     <b class="k">Fill paths</b>. Every derived path stays editable, and an
-    ambiguous match is reported rather than chosen silently.</td></tr>
+    ambiguous match is reported rather than chosen silently. The run
+    directory may be given at any level &mdash; workarea, run folder,
+    <code>WORK</code> or the ATPG mode folder; it is replaced by the mode
+    folder found there. With several modes, <b class="k">ATPG mode</b> lists
+    them.</td></tr>
+<tr><td><b class="k">ATPG phase</b></td><td>Shown for flows that keep one
+    tool database entry per ATPG phase. It chooses the phase whose flat model
+    (and patterns, when loaded) is opened; the fault list is not affected.</td></tr>
+<tr><td><b>Options under the paths</b></td><td>Extra things a profile can
+    load, off by default: for example the pattern set of the chosen phase, or
+    the team's debug procedures. Ticking one shows its path and adds its
+    commands; the tooltip says what it costs.</td></tr>
 <tr><td><b class="k">Use the fault list from the analysis inputs</b></td>
     <td>On by default, so the viewer loads exactly the faults this report was
     built from.</td></tr>
@@ -1180,7 +1277,8 @@ warnings (the setup wrapper may still put the tool on the path). Nothing is run
 by the check.</p>
 
 <h3>Heavy mode: running on a Netbatch machine</h3>
-<p>Tick <b class="k">Run on: Heavy machine (Netbatch)</b> in <i>Project
+<p>Offered only by profiles that enable it; for the others the checkbox is
+not shown. Tick <b class="k">Run on: Heavy machine (Netbatch)</b> in <i>Project
 setup</i> when the design is too large for this host. Everything else stays
 the same &mdash; the same dofile, licence and design paths &mdash; but instead
 of starting Tessent here, project setup submits it with <code>nbjob run</code>
@@ -1280,7 +1378,7 @@ this application talks to it. It is deliberately narrow:</p>
       option pairs, and the tool side rebuilds the command so that a bracket or
       a <code>$</code> in an object name stays data and can never become code;</li>
   <li>the verb must appear in the profile's <code>control.allowed_commands</code>
-      list, which the shipped profile limits to viewing commands. Widening it
+      list, which the shipped profiles limit to viewing commands. Widening it
       is an edit to the profile, not something this application can decide.</li>
 </ul>
 <p>A profile can set <code>control.enabled</code> to <code>false</code> to turn
@@ -1478,8 +1576,10 @@ Checklist</b> brings it back. Progress is remembered between sessions.</p>
 <p>Drop files from a file manager anywhere on the window. Each file is
 recognised by its <i>content</i>: a Verilog netlist fills <b>Netlist</b>, a
 Tessent fault list fills <b>Fault list</b>, a <code>.do</code> /
-<code>.tcl</code> dofile fills <b>Constraints</b>, a folder fills <b>Output
-dir</b>, and a report saved with <b>Save Report</b> is loaded directly. A
+<code>.tcl</code> dofile fills <b>Constraints</b>, an ATPG run folder is
+opened (all three boxes and the Tessent Visualizer tab), any other folder
+fills <b>Output dir</b>, and a report saved with <b>Save Report</b> is loaded
+directly. A
 notice in the corner says where every file went, and names any file it could
 not recognise.</p>
 
@@ -1537,6 +1637,32 @@ per-user choices in one dialog: theme, text size, auto-save of the report,
 the advanced tabs, the Getting Started checklist and whether the guided tour
 runs again after the next analysis. They are stored in
 <code>~/.atpg_debug_agent/settings.json</code>.</p>
+
+<a name="install"></a><h3>Installing on another machine</h3>
+<p>A colleague, or you on another host, needs a personal copy: the tool,
+its Python packages and the GitHub Copilot CLI all live inside one folder.</p>
+<p><b>Single-prompt installation.</b> Open the folder that should hold the
+tool in VS&nbsp;Code, open a chat in agent mode and paste this. The assistant
+clones the repository, follows its README and opens this GUI:</p>
+<pre>Take this github repo: https://github.com/talzilbe/ATPG_Coverage_Debug_Agent
+
+Clone it to the current directory.
+Go over the README file in the repo and install all the "Agent Smith" requirements and addons.
+Make sure the CLI is installed and the paths in the GUI are filled with the local installation.
+Once you are done - open the GUI.</pre>
+<p><b>By hand.</b> The same steps, in bash or tcsh:</p>
+<pre>git clone https://github.com/talzilbe/ATPG_Coverage_Debug_Agent.git
+cd ATPG_Coverage_Debug_Agent
+python3.11 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+mkdir -p tools/copilot-cli
+curl -fsSL https://github.com/github/copilot-cli/releases/latest/download/copilot-linux-x64.tar.gz | tar -xz -C tools/copilot-cli
+.venv/bin/python -m atpg_coverage_debug_agent</pre>
+<p>Either way, the <b>Copilot CLI</b> and <b>CLI home</b> boxes on the Agent
+Smith tab are already filled in when the GUI opens: a <code>copilot</code>
+installed under <code>tools/copilot-cli/</code> of the copy you run is found
+by itself. What is left is the one-time sign-in &mdash; see <b>6. Agent
+Smith, Step&nbsp;2</b>.</p>
 
 <a name="updates"></a><h3>Updates &mdash; getting the newest version</h3>
 <p>The app checks GitHub for a newer version when it starts and every 30

@@ -308,6 +308,14 @@ class ConstraintRecord:
     #: True when the directive sits inside an ``if``/``else`` branch that was
     #: not evaluated, so it may or may not apply to a given run.
     conditional: bool = False
+    #: What set the constraint, for one read from a tool report: ``file:line``
+    #: of the constraint file, or the flow.
+    origin: str = ""
+    #: ATPG phases the tool applied it in; empty when not reported per phase.
+    phases: List[str] = field(default_factory=list)
+    #: False when it held in only some phases. A fault still undetected after
+    #: every phase was not blocked by it, so it is listed but never matched.
+    all_phases: bool = True
 
 
 # ---------------------------------------------------------------------------

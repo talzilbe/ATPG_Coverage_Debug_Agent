@@ -130,7 +130,7 @@ def _emit_visualizer_script(args, faults_path: Optional[str]) -> int:
     inputs = VisualizerInputs(
         proj=args.vis_proj or "", cfg=args.vis_cfg or "",
         ward=args.vis_ward or "", licence_server=args.vis_licence or "",
-        paths=paths)
+        paths=paths, run_dir=args.vis_run_dir or "")
     try:
         bundle = write_launch_bundle(profile, inputs,
                                      dest_dir=args.emit_visualizer_script)
@@ -468,7 +468,14 @@ def _print_input_quality(report: AnalysisReport) -> None:
               f"{status.get('directives', 0)}")
         print(f"  NOT evaluated       : {unresolved}")
         print(f"  objects expanded    : {status.get('expanded_objects', 0)}")
-        if unresolved:
+        applied = status.get("applied") or {}
+        if applied:
+            print(f"  applied (tool reports): {applied.get('pin', 0)} pin, "
+                  f"{applied.get('atpg', 0)} ATPG constraint(s) from "
+                  f"{applied.get('files', 0)} report(s); "
+                  f"{applied.get('phase_specific', 0)} held in only some "
+                  f"phases, {applied.get('unlocated', 0)} not matched")
+        if unresolved and not applied:
             print("  !! a fault with no constraint hit is NOT proven "
                   "unconstrained: the file was only partly understood")
 

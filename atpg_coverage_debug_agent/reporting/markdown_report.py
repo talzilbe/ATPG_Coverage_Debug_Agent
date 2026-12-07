@@ -302,6 +302,25 @@ def _input_quality_section(report: AnalysisReport) -> List[str]:
     if constraint_status:
         total = constraint_status.get("directives", 0)
         unresolved = constraint_status.get("unresolved", 0)
+        applied = constraint_status.get("applied") or {}
+        if applied:
+            lines.append("### Constraints the ATPG tool applied")
+            lines.append("")
+            lines.append("| Property | Value |")
+            lines.append("| --- | --- |")
+            lines.append(f"| Tool reports read | {applied.get('files', 0)} in "
+                         f"`{applied.get('directory', '')}` |")
+            lines.append(f"| ATPG phases | "
+                         f"{', '.join(applied.get('phases') or []) or 'not reported per phase'} |")
+            lines.append(f"| Pin constraints | {applied.get('pin', 0)} |")
+            lines.append(f"| ATPG constraints | {applied.get('atpg', 0)} |")
+            lines.append(f"| Set by the constraint file | "
+                         f"{applied.get('from_constraint_file', 0)} |")
+            lines.append(f"| Held in only some phases (not counted as "
+                         f"blockers) | {applied.get('phase_specific', 0)} |")
+            lines.append(f"| Listed but not matched to faults | "
+                         f"{applied.get('unlocated', 0)} |")
+            lines.append("")
         lines.append("### Constraint file parsing")
         lines.append("")
         lines.append("| Property | Value |")
@@ -314,7 +333,15 @@ def _input_quality_section(report: AnalysisReport) -> List[str]:
         lines.append(f"| Objects resolved from collections | "
                      f"{constraint_status.get('expanded_objects', 0)} |")
         lines.append("")
-        if unresolved:
+        if unresolved and applied:
+            lines.append(f"> **{unresolved} directive(s) were recognised but "
+                         f"could not be evaluated.** The "
+                         f"{' and '.join(applied.get('kinds') or [])} "
+                         f"constraints above come from the tool's own "
+                         f"reports, so none of that kind is hidden; any other "
+                         f"kind of constraint in those directives still is.")
+            lines.append("")
+        elif unresolved:
             lines.append(f"> **{unresolved} directive(s) were recognised but "
                          f"could not be evaluated.** While that is non-zero, "
                          f"a fault reported with no constraint hit is **not** "
