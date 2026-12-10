@@ -4108,6 +4108,14 @@ class MainWindow(QMainWindow):
     def _start_reopen(self) -> None:
         self._start_handoff("cthai")
 
+    def suggest_cthai(self) -> bool:
+        """Once at start-up: offer to reopen inside Cth.ai for free models."""
+        if not self.agent_panel.should_suggest_cthai():
+            return False
+        if self.agent_panel.ask_reopen_in_cthai():
+            self._start_reopen()
+        return True
+
     def _start_handoff(self, reason: str) -> None:
         """Open a new window on the saved work; this one closes once it has
         loaded. *reason* is "cthai" (inside the Cth.ai setup) or "update"."""
@@ -4309,5 +4317,7 @@ def run(restore: Optional[str] = None) -> int:
         reopen.note("window shown")
         reopen.mark_started(restore)
         QTimer.singleShot(0, lambda: window.restore_snapshot(restore))
+    else:
+        QTimer.singleShot(1500, window.suggest_cthai)
     QTimer.singleShot(800, window.auto_check_sign_in)
     return app.exec()

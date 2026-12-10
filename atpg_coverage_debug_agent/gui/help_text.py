@@ -754,12 +754,21 @@ Hover over a model for its context size and what it is best at
 token-heavy runs). They are limited to <b>50 calls per minute and 2000 per
 day</b>. Free models do <b>not</b> need the GitHub sign-in of Step&nbsp;2;
 they need the one-time login below instead.</p>
+<p><b>The default is the newest free Gemini.</b> The first entry of the Free
+group, <b>Newest free Gemini &mdash; now &hellip;</b>, is selected on a new
+installation (and once for settings that still had <code>auto</code>). It
+always uses the Gemini with the highest version in the catalogue; among
+models of the same version the first one listed wins. When a newer Gemini is
+added, the agent moves to it by itself, no update needed. Pick a specific
+model to stay on it.</p>
 <p><b>Where you start the app matters for speed.</b> Opened from a Cth.ai
 shell, the free models run directly. Opened anywhere else (a plain terminal,
 or a VS&nbsp;Code that was not started through Cth.ai), every request first
 enters the Cth.ai setup in the background, which adds roughly 5&ndash;15
 seconds per answer; the model list and the note under it say so. Both ways
-work.</p>
+work. At start-up the app offers once to reopen inside Cth.ai
+(<b class="k">Reopen now</b>, <b class="k">Later</b> or
+<b class="k">Don't ask again</b>).</p>
 <p><b>Switch without losing your work.</b> In the slow case the note under the
 model has a <b class="k">Reopen in Cth.ai (faster)&hellip;</b> button. After
 you confirm, a new window opens inside the Cth.ai setup (about a minute; the

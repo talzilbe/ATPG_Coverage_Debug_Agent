@@ -494,6 +494,7 @@ class AgentPanel(QWidget):
         self._bridge_running: Optional[str] = None
         self._skip_visualizer_hint: bool = False
         self._skip_visualizer_once: bool = False
+        self._skip_cthai_hint: bool = False
         # Pop-out ("open in window") state: maps a docked panel box to its open
         # dialog + header button, so the same widget can be detached/re-docked.
         self._popouts: dict = {}
@@ -589,7 +590,7 @@ class AgentPanel(QWidget):
         self._login_timer.setInterval(_LOGIN_POLL_MS)
         self._login_timer.timeout.connect(self._poll_cthai_login)
         self._login_polls = 0
-        self._fill_model_combo("auto")
+        self._fill_model_combo(self.default_cli_model())
         self.cli_model_combo.lineEdit().setPlaceholderText(
             "Model id for the CLI ('auto' lets Copilot choose)")
         self.cli_model_combo.setToolTip(
@@ -749,6 +750,18 @@ class AgentPanel(QWidget):
         self.connection_label = QLabel("")
         self.connection_label.setStyleSheet("color: #333;")
         conn_row.addWidget(self.connection_label, 1)
+        self.summary_slow_note = QLabel(
+            "<span style='color:#a05000;'>\u26a0 Slower here: not opened "
+            "from Cth.ai</span>")
+        self.summary_slow_note.setToolTip(cth_models.SLOW_NOTE)
+        self.summary_slow_note.setVisible(False)
+        conn_row.addWidget(self.summary_slow_note)
+        self.summary_reopen_btn = QPushButton("Reopen in Cth.ai\u2026")
+        self.summary_reopen_btn.setToolTip(self.cthai_reopen_btn.toolTip())
+        self.summary_reopen_btn.clicked.connect(
+            self.reopen_in_cthai_requested.emit)
+        self.summary_reopen_btn.setVisible(False)
+        conn_row.addWidget(self.summary_reopen_btn)
         self.edit_connection_btn = QPushButton("Edit connection \u25be")
         self.edit_connection_btn.setToolTip(
             "Show the LLM backend settings (CLI path, model, endpoint, "
@@ -1340,17 +1353,35 @@ class AgentPanel(QWidget):
         self._fill_model_combo(current or "auto")
         self.cli_model_combo.blockSignals(False)
 
+    def default_cli_model(self) -> str:
+        """The newest free Gemini when the catalogue has one, else 'auto'."""
+        if cth_models.newest_gemini(self._free_models) is not None:
+            return cth_models.NEWEST_GEMINI
+        return "auto"
+
     def _fill_model_combo(self, selection: str) -> None:
         """Free Cth.ai group first, then the Copilot models; select *selection*."""
         combo = self.cli_model_combo
         combo.clear()
         slow = not self._cth_wrapper
+        newest = cth_models.newest_gemini(self._free_models)
+        if cth_models.is_newest_gemini(selection) and newest is None:
+            selection = "auto"
         if self._free_models:
             header = ("\u2500\u2500 Free \u00b7 Cth.ai \u2014 not counted "
                       "toward your Copilot budget"
                       + (" (slower: app not opened from a Cth.ai shell)"
                          if slow else "") + " \u2500\u2500")
             self._add_model_header(header)
+            if newest is not None:
+                combo.addItem(f"Newest free Gemini \u2014 now {newest.name}  "
+                              "(free)", cth_models.NEWEST_GEMINI)
+                tip = ("Always uses the newest Gemini in the Cth.ai "
+                       "catalogue: when a newer one is added, the agent moves "
+                       "to it by itself. Pick a model below to stay on one."
+                       "\n\n" + newest.tooltip()
+                       + ("\n\n" + cth_models.SLOW_NOTE if slow else ""))
+                combo.setItemData(combo.count() - 1, tip, Qt.ToolTipRole)
             for m in self._free_models:
                 combo.addItem(f"{m.name}  (free)", m.selection)
                 tip = m.tooltip() + ("\n\n" + cth_models.SLOW_NOTE
@@ -1405,7 +1436,8 @@ class AgentPanel(QWidget):
         """The selected :class:`cth_models.FreeModel`, or None."""
         if self._current_backend() != "cli":
             return None
-        mid = cth_models.free_model_id(self.cli_model_selection())
+        mid = cth_models.free_model_id(self.cli_model_selection(),
+                                       self._free_models)
         if mid is None:
             return None
         for m in self._free_models:
@@ -1416,6 +1448,8 @@ class AgentPanel(QWidget):
     def _model_display(self) -> str:
         free = self.selected_free_model()
         if free is not None:
+            if cth_models.is_newest_gemini(self.cli_model_selection()):
+                return f"{free.name} (free, Cth.ai, newest Gemini)"
             return f"{free.name} (free, Cth.ai)"
         return self.cli_model_combo.currentText().strip() or "auto"
 
@@ -1426,6 +1460,8 @@ class AgentPanel(QWidget):
 
     def _update_model_note(self) -> None:
         free = self.selected_free_model()
+        if hasattr(self, "summary_slow_note"):
+            self._update_connection_summary()
         self.cthai_reopen_btn.setVisible(
             free is not None and not self._cth_wrapper
             and bool(cth_models.setup_command()))
@@ -1557,6 +1593,11 @@ class AgentPanel(QWidget):
                 diff = self._free_diff(before, self._free_models)
                 notes.append(f"{len(self._free_models)} free Cth.ai models"
                              + (f" ({diff})" if diff else ""))
+                old = cth_models.newest_gemini(before)
+                new = cth_models.newest_gemini(self._free_models)
+                if new is not None and (old is None
+                                        or old.model_id != new.model_id):
+                    notes.append(f"newest free Gemini is now {new.name}")
             elif self._free_models and not free:
                 notes.append(f"kept the {len(self._free_models)} free Cth.ai "
                              "models (catalogue not readable right now)")
@@ -2064,6 +2105,12 @@ class AgentPanel(QWidget):
             url = self.base_url_edit.text().strip() or "(no URL)"
             text = f"Connection: HTTP endpoint {url} · model {model}"
         self.connection_label.setText(text)
+        slow = (self._current_backend() == "cli"
+                and self.selected_free_model() is not None
+                and not self._cth_wrapper)
+        self.summary_slow_note.setVisible(slow)
+        self.summary_reopen_btn.setVisible(
+            slow and bool(cth_models.setup_command()))
 
     def _set_details_visible(self, visible: bool) -> None:
         """Show or hide the Assembled Prompt and Agent Tool Trace panes."""
@@ -2108,6 +2155,7 @@ class AgentPanel(QWidget):
             "cli_path": self.cli_path_edit.text().strip(),
             "cli_home": self.cli_home_edit.text().strip(),
             "cli_model": self.cli_model_selection(),
+            "cli_model_default": cth_models.NEWEST_GEMINI,
             "cli_use_mcp": self.cli_mcp_check.isChecked(),
             "temperature": float(self.temp_spin.value()),
             "max_tokens": int(self.maxtok_spin.value()),
@@ -2118,6 +2166,7 @@ class AgentPanel(QWidget):
             "connection_collapsed": self._connection_collapsed,
             "show_details": self.details_visible(),
             "skip_visualizer_hint": self._skip_visualizer_hint,
+            "skip_cthai_hint": self._skip_cthai_hint,
         }
 
     def import_settings(self, cfg: dict) -> None:
@@ -2134,7 +2183,16 @@ class AgentPanel(QWidget):
             self.cli_path_edit.setText(saved_cli)
         if cfg.get("cli_home"):
             self.cli_home_edit.setText(cfg["cli_home"])
-        self.set_cli_model_selection(cfg.get("cli_model", "") or "auto")
+        saved_model = (cfg.get("cli_model") or "").strip()
+        # 'auto' was the default before 0.6.0: move it once to the newest
+        # free Gemini; an 'auto' picked after that is kept.
+        if not saved_model or (saved_model == "auto"
+                               and "cli_model_default" not in cfg):
+            saved_model = self.default_cli_model()
+        if (cth_models.is_newest_gemini(saved_model)
+                and saved_model != self.default_cli_model()):
+            saved_model = "auto"
+        self.set_cli_model_selection(saved_model)
         self.cli_mcp_check.setChecked(bool(cfg.get("cli_use_mcp", True)))
         self.base_url_edit.setText(cfg.get("base_url", ""))
         self.model_edit.setText(cfg.get("model", "") or "")
@@ -2158,6 +2216,7 @@ class AgentPanel(QWidget):
             self.set_connection_collapsed(self._cli_found())
         self._set_details_visible(bool(cfg.get("show_details")))
         self._skip_visualizer_hint = bool(cfg.get("skip_visualizer_hint"))
+        self._skip_cthai_hint = bool(cfg.get("skip_cthai_hint"))
 
     # -- actions -------------------------------------------------------------
 
@@ -2248,6 +2307,36 @@ class AgentPanel(QWidget):
         return (not self._skip_visualizer_hint
                 and self._can_measure_in_tessent()
                 and self._tessent_refusal(self._tessent_target()) is not None)
+
+    def should_suggest_cthai(self) -> bool:
+        """A free model is selected but the app runs outside Cth.ai."""
+        return (not self._skip_cthai_hint
+                and self.selected_free_model() is not None
+                and not self._cth_wrapper
+                and bool(cth_models.setup_command()))
+
+    def ask_reopen_in_cthai(self) -> bool:
+        """True to reopen now; remembers "Don't ask again"."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Information)
+        box.setWindowTitle("Use the free models inside Cth.ai")
+        box.setText(f"Agent Smith uses {self._model_display()} by default.")
+        box.setInformativeText(
+            "Free models are not counted toward your Copilot budget. This "
+            "window was not opened from a Cth.ai shell, so every answer "
+            "first enters the Cth.ai setup (5-15 seconds more each time).\n\n"
+            "Reopen the app inside Cth.ai now? A new window opens (about a "
+            "minute) and this one closes. You can do it later with "
+            "'Reopen in Cth.ai (faster)\u2026' under the model list.")
+        reopen_btn = box.addButton("Reopen now", QMessageBox.AcceptRole)
+        box.addButton("Later", QMessageBox.RejectRole)
+        never_btn = box.addButton("Don't ask again", QMessageBox.DestructiveRole)
+        box.setDefaultButton(reopen_btn)
+        box.exec()
+        if box.clickedButton() is never_btn:
+            self._skip_cthai_hint = True
+            self.config_changed.emit()
+        return box.clickedButton() is reopen_btn
 
     def _ask_open_visualizer(self) -> str:
         """'open', 'run' or 'cancel'; remembers "Don't ask again"."""

@@ -18,6 +18,7 @@ import getpass
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
 import tempfile
@@ -29,6 +30,11 @@ logger = logging.getLogger(__name__)
 
 #: Prefix of a free-model selection in ``AgentConfig.cli_model``.
 PREFIX = "cth.ai:"
+
+#: Selection that always means the newest free Gemini in the catalogue.
+NEWEST_GEMINI = PREFIX + "@newest-gemini"
+
+_GEMINI_VERSION = re.compile(r"gemini-(\d+(?:\.\d+)*)", re.IGNORECASE)
 
 SITE_CONFIG = (Path(__file__).resolve().parents[2] / "profiles" / "cthai"
                / "free_models.json")
@@ -81,10 +87,21 @@ class FreeModel:
     name: str
     scope_group: str = DEFAULT_SCOPE
     context_length: int = 0
+    family: str = ""
 
     @property
     def selection(self) -> str:
         return PREFIX + self.model_id
+
+    @property
+    def is_gemini(self) -> bool:
+        return (self.family.lower() == "gemini"
+                or "gemini" in self.model_id.lower())
+
+    @property
+    def gemini_version(self) -> Tuple[int, ...]:
+        m = _GEMINI_VERSION.search(self.model_id)
+        return tuple(int(p) for p in m.group(1).split(".")) if m else ()
 
     def tooltip(self) -> str:
         lines = [f"{self.name}  ({self.model_id})",
@@ -98,9 +115,31 @@ class FreeModel:
         return "\n".join(lines)
 
 
-def free_model_id(selection: str) -> Optional[str]:
-    """The Cth.ai model id of *selection*, or None for a Copilot model."""
+def newest_gemini(models: Optional[List[FreeModel]] = None
+                  ) -> Optional[FreeModel]:
+    """The Gemini with the highest version; the first listed wins a tie."""
+    if models is None:
+        models = load_free_models()
+    best = None
+    for m in models:
+        if m.is_gemini and (best is None
+                            or m.gemini_version > best.gemini_version):
+            best = m
+    return best
+
+
+def is_newest_gemini(selection: str) -> bool:
+    return (selection or "").strip() == NEWEST_GEMINI
+
+
+def free_model_id(selection: str,
+                  models: Optional[List[FreeModel]] = None) -> Optional[str]:
+    """The Cth.ai model id of *selection*, or None for a Copilot model
+    (and for :data:`NEWEST_GEMINI` when the catalogue has no Gemini)."""
     text = (selection or "").strip()
+    if text == NEWEST_GEMINI:
+        best = newest_gemini(models)
+        return best.model_id if best else None
     if text.startswith(PREFIX) and len(text) > len(PREFIX):
         return text[len(PREFIX):]
     return None
@@ -149,7 +188,8 @@ def load_free_models(path: Optional[str] = None) -> List[FreeModel]:
         out.append(FreeModel(model_id=mid, name=name,
                              scope_group=str(auth.get("scope_group")
                                              or DEFAULT_SCOPE),
-                             context_length=ctx))
+                             context_length=ctx,
+                             family=str(entry.get("family") or "")))
     return out
 
 

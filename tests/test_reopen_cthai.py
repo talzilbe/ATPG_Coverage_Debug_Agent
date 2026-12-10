@@ -161,6 +161,36 @@ def test_button_only_when_a_free_model_is_slow(window):
     assert panel.cthai_reopen_btn.isHidden()
 
 
+def test_collapsed_connection_still_warns_when_slow(window):
+    panel = window.agent_panel
+    panel._cth_wrapper = None
+    _pick_free(window)
+    panel.set_connection_collapsed(True)
+    assert not panel.summary_slow_note.isHidden()
+    assert not panel.summary_reopen_btn.isHidden()
+    assert "Qwen" in panel.connection_label.text()
+    panel._cth_wrapper = "/cth/copilot"
+    panel._update_model_note()
+    assert panel.summary_slow_note.isHidden()
+    assert panel.summary_reopen_btn.isHidden()
+    panel._cth_wrapper = None
+    panel.set_cli_model_selection("auto")
+    assert panel.summary_slow_note.isHidden()
+
+
+def test_startup_hint_reopens_only_when_asked(window, monkeypatch):
+    panel = window.agent_panel
+    started = []
+    monkeypatch.setattr(window, "_start_reopen", lambda: started.append(1))
+    monkeypatch.setattr(panel, "should_suggest_cthai", lambda: False)
+    assert not window.suggest_cthai()
+    monkeypatch.setattr(panel, "should_suggest_cthai", lambda: True)
+    monkeypatch.setattr(panel, "ask_reopen_in_cthai", lambda: False)
+    assert window.suggest_cthai() and not started
+    monkeypatch.setattr(panel, "ask_reopen_in_cthai", lambda: True)
+    assert window.suggest_cthai() and started == [1]
+
+
 def test_a_running_job_blocks_the_reopen(window, monkeypatch):
     shown, started = [], []
     monkeypatch.setattr(window.agent_panel, "is_busy", lambda: True)

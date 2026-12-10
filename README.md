@@ -580,12 +580,26 @@ with a system keychain.
 If Option B reports that the token could not be saved (a host with no
 keychain), use Option A.
 
+### Default model: the newest free Gemini
+
+Where the shared Cth.ai catalogue is readable, the **CLI model** starts on
+**Newest free Gemini** (today *Gemini 4 Neon*). It is free (not counted toward
+the Copilot premium budget) and follows the catalogue: when a newer Gemini is
+added, the agent uses it without an update. Among models of the same version
+the first one listed wins. Pick another model to stay on it. Settings that
+still had the old default `auto` move to it once. Free models need the one-time
+Cth.ai login instead of the GitHub sign-in. When the app was not opened from a
+Cth.ai shell, it offers once at start-up to reopen inside Cth.ai, where the
+free models answer 5-15 seconds faster (**Reopen now**, **Later**, **Don't ask
+again**). Without the catalogue the default stays `auto`.
+
 ### Steps
 
 1. Run an analysis first (see **Running the GUI**) so a report exists.
 2. Open the **Agent Smith** tab → set **Backend** to *GitHub Copilot CLI*.
 3. Set the **Copilot CLI** path to your `copilot` executable (use **Browse…**).
-   Optionally pick a **CLI model** (`auto` is fine; the list is editable).
+   Optionally pick a **CLI model** (the default, *Newest free Gemini*, is
+   fine; the list is editable).
 4. Open the **Authentication** tab and sign in once (only for the CLI backend;
    the steps are in [Signing in to GitHub Copilot](#signing-in-to-github-copilot)):
    - paste a **fine-grained token** (with the *Copilot Requests* permission)

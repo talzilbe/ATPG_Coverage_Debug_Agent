@@ -108,6 +108,41 @@ def test_free_model_id():
         "qwen3.8-27b-bf16"
     assert cth_models.free_model_id("claude-opus-5") is None
     assert cth_models.free_model_id("cth.ai:") is None
+
+
+def _m(mid, family=""):
+    return cth_models.FreeModel(mid, mid, family=family)
+
+
+def test_newest_gemini_picks_the_highest_version_then_the_first_listed():
+    models = [_m("qwen3.8-27b-bf16", "qwen"),
+              _m("google/gemini-3.8-flash", "gemini"),
+              _m("google/gemini-4-neon", "gemini"),
+              _m("google/gemini-4-argon", "gemini"),
+              _m("google/gemini-3.10-flash")]
+    assert cth_models.newest_gemini(models).model_id == "google/gemini-4-neon"
+    models.append(_m("google/gemini-4.1-carbon"))
+    assert cth_models.newest_gemini(models).model_id == \
+        "google/gemini-4.1-carbon"
+    assert cth_models.newest_gemini([_m("qwen", "qwen")]) is None
+    assert cth_models.newest_gemini([]) is None
+
+
+def test_catalogue_family_is_read(catalog):
+    with open(catalog, "w") as fh:
+        json.dump({"models": [{"id": "m1", "family": "gemini"}]}, fh)
+    (m,) = cth_models.load_free_models()
+    assert m.family == "gemini" and m.is_gemini
+    assert cth_models.newest_gemini().model_id == "m1"
+
+
+def test_the_newest_gemini_selection_resolves_or_gives_none():
+    models = [_m("google/gemini-3.8-flash"), _m("google/gemini-4-neon")]
+    assert cth_models.free_model_id(cth_models.NEWEST_GEMINI, models) == \
+        "google/gemini-4-neon"
+    assert cth_models.free_model_id(cth_models.NEWEST_GEMINI, []) is None
+    assert cth_models.is_newest_gemini(cth_models.NEWEST_GEMINI)
+    assert not cth_models.is_newest_gemini("cth.ai:google/gemini-4-neon")
     assert cth_models.free_model_id("") is None
 
 
@@ -272,6 +307,23 @@ def test_free_model_counts_as_configured_without_a_cli_path():
     assert not AgentConfig(backend="cli", cli_model="gpt-5").configured
 
 
+def test_agent_runs_the_newest_gemini(plain_shell, fake_psetup, catalog):
+    args = json.loads(_agent(cth_models.NEWEST_GEMINI)._call_cli("S", "P"))
+    assert args[:2] == ["--cth.model", "google/gemini-3.8-flash"]
+
+
+def test_newest_gemini_without_a_catalogue_never_reaches_copilot_model(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv(cth_models.CATALOG_ENV, str(tmp_path / "none.json"))
+    exe = _exe(tmp_path / "copilot",
+               f"#!{sys.executable}\nimport json, sys\n"
+               "print(json.dumps(sys.argv[1:]))\n")
+    agent = DebugAgent(AgentConfig(backend="cli", cli_path=exe,
+                                   cli_model=cth_models.NEWEST_GEMINI))
+    args = json.loads(agent._call_cli("S", "P"))
+    assert "--model" not in args and "--cth.model" not in args
+
+
 # -- prompts too long for the command line ---------------------------------------
 
 _ECHO_STDIN = (f"#!{sys.executable}\nimport json, sys\n"
@@ -355,13 +407,14 @@ def test_free_group_comes_first_with_headers(panel):
     items = _items(panel)
     assert items[0].startswith("\u2500\u2500 Free")
     assert "slower" in items[0]
-    assert items[1:3] == ["Gemini 3.8 Flash  (free)",
-                          "Qwen 3.8 27B BF16  (free)"]
-    assert "GitHub Copilot" in items[3]
-    assert items[4:] == ["auto", "claude-opus-5"]
+    assert items[1:4] == [
+        "Newest free Gemini \u2014 now Gemini 3.8 Flash  (free)",
+        "Gemini 3.8 Flash  (free)", "Qwen 3.8 27B BF16  (free)"]
+    assert "GitHub Copilot" in items[4]
+    assert items[5:] == ["auto", "claude-opus-5"]
     model = panel.cli_model_combo.model()
-    assert not model.item(0).isEnabled() and not model.item(3).isEnabled()
-    assert panel.cli_model_selection() == "auto"
+    assert not model.item(0).isEnabled() and not model.item(4).isEnabled()
+    assert panel.cli_model_selection() == cth_models.NEWEST_GEMINI
 
 
 def test_picking_a_free_model_sets_the_config_and_survives_settings(panel):
@@ -402,7 +455,8 @@ def test_refresh_re_reads_the_free_catalogue(panel, catalog, qapp):
         "Gemini 4 Neon", "Gemini 4 Carbon", "Qwen 3.8 27B BF16"]
     panel._on_models_fetched(models, free)
     items = _items(panel)
-    assert items[1:4] == ["Gemini 4 Neon  (free)", "Gemini 4 Carbon  (free)",
+    assert items[1:5] == ["Newest free Gemini \u2014 now Gemini 4 Neon  (free)",
+                          "Gemini 4 Neon  (free)", "Gemini 4 Carbon  (free)",
                           "Qwen 3.8 27B BF16  (free)"]
     assert items[-2:] == ["auto", "claude-opus-5"]
     # The selection survives, and the status says what changed.
@@ -411,6 +465,7 @@ def test_refresh_re_reads_the_free_catalogue(panel, catalog, qapp):
     assert "3 free Cth.ai models" in status
     assert "new: Gemini 4 Neon, Gemini 4 Carbon" in status
     assert "no longer offered: Gemini 3.8 Flash" in status
+    assert "newest free Gemini is now Gemini 4 Neon" in status
 
 
 def test_refresh_without_a_cli_path_still_refreshes_the_free_group(
@@ -427,7 +482,7 @@ def test_refresh_without_a_cli_path_still_refreshes_the_free_group(
     assert panel._model_thread is None
     assert panel.cli_model_refresh_btn.isEnabled()
     assert "2 free Cth.ai models (unchanged)" in panel.status_label.text()
-    assert _items(panel)[1:3] == ["Gemini 3.8 Flash  (free)",
+    assert _items(panel)[2:4] == ["Gemini 3.8 Flash  (free)",
                                   "Qwen 3.8 27B BF16  (free)"]
 
 
@@ -442,6 +497,7 @@ def test_an_unreadable_catalogue_keeps_the_free_group(panel):
 
 
 def test_note_explains_free_and_slow_and_login(panel):
+    panel.set_cli_model_selection("auto")
     assert panel.cli_model_note.isHidden()
     _pick(panel, "qwen3.8-27b-bf16")
     text = panel.cli_model_note.text()
@@ -470,6 +526,7 @@ def test_readiness_shows_the_login_indicator(panel, tokens):
 
 
 def test_copilot_models_keep_the_github_sign_in_item(panel):
+    panel.set_cli_model_selection("auto")
     labels = [i[0] for i in panel.readiness_items()]
     assert "Sign-in" in labels and "Cth.ai login" not in labels
 
@@ -522,3 +579,61 @@ def test_without_a_catalogue_the_list_is_unchanged(qapp, monkeypatch, tmp_path):
     p._apply_models([cli_models.ModelInfo("auto"),
                      cli_models.ModelInfo("claude-opus-5")])
     assert _items(p) == ["auto", "claude-opus-5"]
+    assert p.cli_model_selection() == "auto"
+    p.import_settings({"cli_model": cth_models.NEWEST_GEMINI,
+                       "cli_model_default": cth_models.NEWEST_GEMINI})
+    assert p.cli_model_selection() == "auto"
+
+
+def test_the_newest_gemini_is_the_default_and_tracks_the_catalogue(
+        panel, catalog):
+    assert panel.current_config().cli_model == cth_models.NEWEST_GEMINI
+    assert panel.selected_free_model().model_id == "google/gemini-3.8-flash"
+    assert panel._model_display() == ("Gemini 3.8 Flash (free, Cth.ai, "
+                                      "newest Gemini)")
+    saved = panel.export_settings()
+    assert saved["cli_model"] == cth_models.NEWEST_GEMINI
+    _write_catalog(catalog, [("google/gemini-3.8-flash", "Gemini 3.8 Flash"),
+                             ("google/gemini-4.1-x", "Gemini 4.1 X")])
+    panel._on_models_fetched([], cth_models.load_free_models())
+    assert panel.cli_model_selection() == cth_models.NEWEST_GEMINI
+    assert panel.selected_free_model().model_id == "google/gemini-4.1-x"
+
+
+@pytest.mark.parametrize("saved,expect", [
+    ({}, cth_models.NEWEST_GEMINI),
+    ({"cli_model": "auto"}, cth_models.NEWEST_GEMINI),
+    ({"cli_model": "auto", "cli_model_default": cth_models.NEWEST_GEMINI},
+     "auto"),
+    ({"cli_model": "claude-opus-5"}, "claude-opus-5"),
+    ({"cli_model": "cth.ai:qwen3.8-27b-bf16"}, "cth.ai:qwen3.8-27b-bf16"),
+])
+def test_saved_settings_move_to_the_newest_gemini_once(panel, saved, expect):
+    panel.import_settings({"backend": "cli", **saved})
+    assert panel.cli_model_selection() == expect
+
+
+def test_cthai_hint_only_for_a_free_model_outside_cthai(panel):
+    panel._cth_wrapper = None
+    assert panel.should_suggest_cthai()
+    panel._cth_wrapper = "/cth/copilot"
+    assert not panel.should_suggest_cthai()
+    panel._cth_wrapper = None
+    panel.set_cli_model_selection("auto")
+    assert not panel.should_suggest_cthai()
+
+
+@pytest.mark.parametrize("button,reopen,skip", [
+    ("Reopen now", True, False), ("Later", False, False),
+    ("Don't ask again", False, True)])
+def test_cthai_hint_buttons(panel, monkeypatch, button, reopen, skip):
+    def fake_exec(box):
+        for b in box.buttons():
+            if b.text() == button:
+                b.click()
+        return 0
+    monkeypatch.setattr(ap.QMessageBox, "exec", fake_exec)
+    panel._cth_wrapper = None
+    assert panel.ask_reopen_in_cthai() is reopen
+    assert panel.export_settings()["skip_cthai_hint"] is skip
+    assert panel.should_suggest_cthai() is not skip

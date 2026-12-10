@@ -1,6 +1,14 @@
 {
-  "version": "0.5.1",
+  "version": "0.6.0",
   "releases": [
+    {
+      "version": "0.6.0",
+      "date": "2026-12-10",
+      "notes": [
+        "Agent Smith now starts on the newest free Gemini from Cth.ai (today Gemini 4 Neon): not counted toward your Copilot budget, and when a newer Gemini is added the agent moves to it by itself. Settings that still had 'auto' move to it once; pick any other model to stay on it.",
+        "When the app was not opened from a Cth.ai shell, it offers once at start-up to reopen inside Cth.ai, where free models answer faster (Reopen now, Later, Don't ask again)."
+      ]
+    },
     {
       "version": "0.5.1",
       "date": "2026-12-07",

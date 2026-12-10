@@ -1912,7 +1912,8 @@ class DebugAgent:
             args += ["--resume", session_id]
         elif session_id:
             args += ["--session-id", session_id]
-        if free_id is None and self.config.cli_model.strip():
+        if (free_id is None and self.config.cli_model.strip()
+                and not cth_models.is_newest_gemini(self.config.cli_model)):
             args += ["--model", self.config.cli_model.strip()]
         if extra_args:
             args += list(extra_args)
