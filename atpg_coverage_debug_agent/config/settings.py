@@ -53,7 +53,9 @@ class AppSettings:
     #: Last used custom-skills directory.
     custom_skills_dir: str = ""
     #: Auto-save the JSON report to the output dir after Analyze.
-    auto_save_report: bool = False
+    auto_save_report: bool = True
+    #: The on-by-default auto-save was applied once to an older settings file.
+    auto_save_default_applied: bool = True
     #: Tessent Visualizer launch form (profile, project, design paths).
     visualizer: Dict[str, Any] = field(default_factory=dict)
     #: Compare Runs tab: the A and B inputs and the rename option.
@@ -111,6 +113,9 @@ class AppSettings:
             for key, val in data.items():
                 if hasattr(inst, key):
                     setattr(inst, key, val)
+            if not data.get("auto_save_default_applied"):
+                inst.auto_save_report = True
+                inst.auto_save_default_applied = True
             logger.debug("Settings loaded from %s", config_path)
             return inst
         except Exception as exc:  # noqa: BLE001

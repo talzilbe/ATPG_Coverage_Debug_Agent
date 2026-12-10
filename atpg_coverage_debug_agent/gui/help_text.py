@@ -121,7 +121,9 @@ explanation.</p>
     folder holds Tessent's own constraint reports, those say what was applied
     and this file says which of them it set (see <i>Input quality</i>).</td></tr>
 <tr><td><b class="k">Output dir</b></td>
-    <td>Default folder for exported Markdown / CSV / JSON reports.</td></tr>
+    <td>Default folder for exported Markdown / CSV / JSON reports. Remembered
+    as soon as you set it; when it is empty, the folder you first save or
+    export into fills it.</td></tr>
 </table>
 <p><b>Checked as you type.</b> A mark beside each box says what was found:
 <span style="color:#1a7f37">&#10003;</span> recognised (with the format,
@@ -200,12 +202,13 @@ hides it again; a queued partition stays queued).</p>
 </ul>
 
 <h3>Auto-saving the report</h3>
-<p>Tick <b class="k">Auto-save report</b> (next to the buttons) to have Analyze
-save the JSON report for you. It first asks for a name, pre-filled with a
+<p><b class="k">Auto-save report</b> (next to the buttons) is ticked by default,
+so Analyze saves the JSON report for you. It first asks for a name, pre-filled with a
 default derived from the netlist &mdash; e.g. <code>my_design.v.gz</code>
 &rarr; <code>my_design_atpg_report</code> &mdash; then writes it to the
-<b>Output dir</b> (or the netlist's folder if none is set) once the run
-finishes. In a multi-partition run each partition is saved under its own
+<b>Output dir</b> once the run finishes. If the Output dir is empty, Analyze
+asks you to choose one first (cancelling it cancels Analyze; untick the box to
+run without saving). In a multi-partition run each partition is saved under its own
 derived name. The saved file is a full report you can re-open with
 <b>Load Report</b>.</p>
 
@@ -244,7 +247,7 @@ derived name. The saved file is a full report you can re-open with
 <tr><td><b class="k">More &#9662;</b> &rarr; Edit report (waive faults)</td>
     <td>Waive faults and recompute coverage &mdash; see section 4.</td></tr>
 <tr><td><b class="k">Auto-save report</b> (checkbox)</td>
-    <td>Auto-save the JSON report to the Output dir after Analyze (see
+    <td>On by default: auto-save the JSON report to the Output dir after Analyze (see
     section 1).</td></tr>
 <tr><td><b class="k">More &#9662;</b> &rarr; Clear results</td><td>Reset the
     views to start fresh; the input rows are shown again.</td></tr>
@@ -1658,7 +1661,7 @@ clones the repository, follows its README and opens this GUI:</p>
 Clone it to the current directory.
 Go over the README file in the repo and install all the "Agent Smith" requirements and addons.
 Make sure the CLI is installed and the paths in the GUI are filled with the local installation.
-Once you are done - open the GUI.</pre>
+Once you are done - open the GUI and make sure it stays open even if i close the vs-code or chat session</pre>
 <p><b>By hand.</b> The same steps, in bash or tcsh:</p>
 <pre>git clone https://github.com/talzilbe/ATPG_Coverage_Debug_Agent.git
 cd ATPG_Coverage_Debug_Agent
@@ -1667,6 +1670,10 @@ python3.11 -m venv .venv
 mkdir -p tools/copilot-cli
 curl -fsSL https://github.com/github/copilot-cli/releases/latest/download/copilot-linux-x64.tar.gz | tar -xz -C tools/copilot-cli
 .venv/bin/python -m atpg_coverage_debug_agent</pre>
+<p>To keep the GUI open after VS&nbsp;Code or the terminal is closed, start it
+detached instead (tcsh first, then bash):</p>
+<pre>( setsid nohup .venv/bin/python -m atpg_coverage_debug_agent &lt; /dev/null &gt;&amp; /tmp/agent_smith_gui.log &amp; )
+setsid nohup .venv/bin/python -m atpg_coverage_debug_agent &lt; /dev/null &gt; /tmp/agent_smith_gui.log 2&gt;&amp;1 &amp;</pre>
 <p>Either way, the <b>Copilot CLI</b> and <b>CLI home</b> boxes on the Agent
 Smith tab are already filled in when the GUI opens: a <code>copilot</code>
 installed under <code>tools/copilot-cli/</code> of the copy you run is found

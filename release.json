@@ -1,6 +1,16 @@
 {
-  "version": "0.6.0",
+  "version": "0.6.1",
   "releases": [
+    {
+      "version": "0.6.1",
+      "date": "2026-12-10",
+      "notes": [
+        "Analysing coverage-loss faults no longer stalls on netlists with thousands of uniquified wrapper modules (e.g. ctech buffer cells): repeated instance names are now resolved by walking the fault path from the top module instead of comparing every same-named copy.",
+        "Auto-save report is now ticked by default (also switched on once for existing users), so a finished analysis is never lost; with no Output dir set, Analyze asks for one first.",
+        "The Output dir is remembered as soon as you set it, and a folder you save or export into fills an empty Output dir.",
+        "The single-prompt installation now asks the assistant to keep the GUI open after VS Code or the chat is closed; README and Help give the detached launch command."
+      ]
+    },
     {
       "version": "0.6.0",
       "date": "2026-12-10",

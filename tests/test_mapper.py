@@ -108,3 +108,39 @@ def test_a_wrong_ancestor_chain_is_still_rejected():
     # A genuinely absent leaf stays unresolved.
     assert (mapper.map_object("/top/ua/u_missing/Y").confidence
             is MappingConfidence.UNRESOLVED)
+
+
+def _uniquified_netlist(copies: int) -> str:
+    """Every wrapper and every buffer is its own module, as after uniquify."""
+    text = ["module cell (input A, output Y);\nendmodule\n"]
+    for i in range(copies):
+        text.append(f"module buf_{i} (input i, output o);\n"
+                    f"  cell u0 (.A(i), .Y(o));\nendmodule\n")
+        text.append(f"module wrap_{i} (input i, output o);\n"
+                    f"  buf_{i} ubuf (.i(i), .o(o));\nendmodule\n")
+    body = "".join(f"  wrap_{i} w{i} (.i(i), .o(o{i}));\n"
+                   for i in range(copies))
+    ports = "".join(f", output o{i}" for i in range(copies))
+    text.append(f"module top (input i{ports});\n{body}endmodule\n")
+    return "".join(text)
+
+
+def test_uniquified_copies_resolve_without_comparing_every_copy():
+    """Leaf AND parent names repeat in every uniquified wrapper.
+
+    The bottom-up ancestor check compared every copy of the leaf with every
+    copy of each ancestor, which stalled a real partition's analysis. A full
+    path must be resolved by walking it from the top module instead.
+    """
+    copies = 200
+    mapper = FaultMapper(ConnectivityModel(
+        parse_verilog(_uniquified_netlist(copies))))
+    calls = []
+    original = mapper._ancestors_match
+    mapper._ancestors_match = lambda *a: calls.append(a) or original(*a)
+    for i in (0, 57, copies - 1):
+        result = mapper.map_object(f"/top/w{i}/ubuf/u0/Y")
+        assert result.confidence is MappingConfidence.HIGH
+        assert result.module_name == f"buf_{i}"
+        assert mapper.map_object(f"w{i}/ubuf/u0/Y").module_name == f"buf_{i}"
+    assert calls == []

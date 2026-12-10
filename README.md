@@ -320,7 +320,7 @@ Take this github repo: https://github.com/talzilbe/ATPG_Coverage_Debug_Agent
 Clone it to the current directory.
 Go over the README file in the repo and install all the "Agent Smith" requirements and addons.
 Make sure the CLI is installed and the paths in the GUI are filled with the local installation.
-Once you are done - open the GUI.
+Once you are done - open the GUI and make sure it stays open even if i close the vs-code or chat session
 ```
 
 When the GUI is open, sign in once: see
@@ -397,6 +397,16 @@ tools/copilot-cli/copilot --version
 .venv/bin/python -m atpg_coverage_debug_agent
 ```
 
+To keep the GUI open after VS Code, the chat session or the terminal is
+closed, start it detached from the terminal instead:
+
+```sh
+# tcsh
+( setsid nohup .venv/bin/python -m atpg_coverage_debug_agent < /dev/null >& /tmp/agent_smith_gui.log & )
+# bash
+setsid nohup .venv/bin/python -m atpg_coverage_debug_agent < /dev/null > /tmp/agent_smith_gui.log 2>&1 &
+```
+
 - On another platform, GitHub's install script does the same with
   `curl -fsSL https://gh.io/copilot-install | env PREFIX="$PWD/tools/copilot-cli" bash`
   (it asks whether to add the folder to your `PATH`; answer `N`), and
@@ -430,7 +440,9 @@ Then:
    browse to the three files yourself; entering the netlist alone also fills
    the other two from its run folder.
    To see what the tool does, load the `demo_*` files from `sample_data/`.
-2. Optionally pick an **output directory**.
+2. Optionally pick an **output directory**. It is remembered as soon as it is
+   set. **Auto-save report** is ticked by default, so Analyze saves the JSON
+   report there; with no output directory set, Analyze asks for one first.
 3. Click **Analyze**. Analysis runs on a worker thread; progress is shown in the
    status bar. Within seconds the **Summary** tab shows an **executive
    summary** built from the fault list alone — headline coverage numbers, the

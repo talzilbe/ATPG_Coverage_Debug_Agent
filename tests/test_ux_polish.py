@@ -198,7 +198,8 @@ SINGLE_PROMPT = (
     'requirements and addons.',
     "Make sure the CLI is installed and the paths in the GUI are filled with "
     "the local installation.",
-    "Once you are done - open the GUI.",
+    "Once you are done - open the GUI and make sure it stays open even if i "
+    "close the vs-code or chat session",
 )
 
 
@@ -216,6 +217,7 @@ def test_help_and_readme_give_the_single_prompt_and_the_sign_in_steps():
         assert text.index("Option A") < text.index("Option B"), name
         # The install recipe puts the CLI where the GUI looks for it.
         assert "copilot-linux-x64.tar.gz | tar -xz -C tools/copilot-cli" in text, name
+        assert "setsid nohup .venv/bin/python -m atpg_coverage_debug_agent" in text, name
     for anchor in ("install", "signin"):
         assert f'<a name="{anchor}"></a>' in mw._HELP_HTML
 
@@ -383,9 +385,65 @@ def test_missing_constraints_is_a_notice_not_a_dialog(window, demo):
     window.netlist_picker.set_path(demo[0])
     window.faults_picker.set_path(demo[1])
     window.constraints_picker.set_path("")
+    window.autosave_check.setChecked(False)
     window._start_analysis = lambda inputs: None
     window.on_analyze()
     assert "No constraint file" in window.toast.label.text()
+
+
+def test_auto_save_is_on_by_default(window):
+    assert window.autosave_check.isChecked()
+    assert window._settings.auto_save_report
+
+
+def test_auto_save_is_switched_on_once_for_older_settings(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"auto_save_report": false}')
+    s = settings_mod.AppSettings.load(path)
+    assert s.auto_save_report and s.auto_save_default_applied
+    s.auto_save_report = False
+    s.save(path)
+    assert not settings_mod.AppSettings.load(path).auto_save_report
+
+
+def test_auto_save_without_output_dir_asks_for_one(window, demo, tmp_path,
+                                                  monkeypatch):
+    window.netlist_picker.set_path(demo[0])
+    window.faults_picker.set_path(demo[1])
+    window.outdir_picker.set_path("")
+    started = []
+    window._start_analysis = lambda inputs: started.append(inputs)
+    monkeypatch.setattr(mw.QFileDialog, "getExistingDirectory",
+                        staticmethod(lambda *a, **k: ""))
+    window.on_analyze()
+    assert not started
+    assert "Output dir" in window.statusBar().currentMessage()
+    monkeypatch.setattr(mw.QFileDialog, "getExistingDirectory",
+                        staticmethod(lambda *a, **k: str(tmp_path)))
+    monkeypatch.setattr(mw.QInputDialog, "getText",
+                        staticmethod(lambda *a, **k: ("r", True)))
+    window.on_analyze()
+    assert started
+    assert window.outdir_picker.path() == str(tmp_path)
+    assert window._pending_save_path == str(tmp_path / "r.json")
+
+
+def test_output_dir_is_remembered_as_soon_as_it_is_set(window, tmp_path):
+    window.outdir_picker.set_path(str(tmp_path))
+    loaded = settings_mod.AppSettings.load()
+    assert loaded.last_output_dir == str(tmp_path)
+
+
+def test_saving_a_report_fills_an_empty_output_dir(window, demo_report,
+                                                  tmp_path, monkeypatch):
+    _show(window, demo_report)
+    window.outdir_picker.set_path("")
+    target = tmp_path / "saved.json"
+    monkeypatch.setattr(mw.QFileDialog, "getSaveFileName",
+                        staticmethod(lambda *a, **k: (str(target), "")))
+    window.on_save_report()
+    assert target.is_file()
+    assert window.outdir_picker.path() == str(tmp_path)
 
 
 def test_dark_check_boxes_get_a_drawn_tick(qapp):

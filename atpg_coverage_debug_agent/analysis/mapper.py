@@ -41,14 +41,29 @@ class FaultMapper:
         self._by_name: Dict[str, List[Tuple[str, Instance]]] = {}
         # Index normalised "module/instance" -> (module, instance).
         self._by_path: Dict[str, Tuple[str, Instance]] = {}
+        # (instance name, cell type) -> modules holding such an instance.
+        self._parents_by_type: Dict[Tuple[str, str], List[str]] = {}
+        # Modules instantiated nowhere: where a full fault path starts.
+        self._roots: List[str] = []
+        self._scope_memo: Dict[Tuple[str, Tuple[str, ...]], Optional[str]] = {}
+        self._ancestor_memo: Dict[Tuple[Tuple[str, ...], str, int], bool] = {}
         self._build_index()
 
     def _build_index(self) -> None:
-        for mod_name, module in self.conn.netlist.modules.items():
+        modules = self.conn.netlist.modules
+        instantiated = set()
+        for mod_name, module in modules.items():
             for inst in module.instances.values():
                 self._by_name.setdefault(inst.name, []).append((mod_name, inst))
                 path = normalize_object(f"{mod_name}/{inst.name}")
                 self._by_path[path] = (mod_name, inst)
+                self._parents_by_type.setdefault(
+                    (inst.name, inst.cell_type), []).append(mod_name)
+                instantiated.add(inst.cell_type)
+        self._roots = [name for name, module in modules.items()
+                       if module.instances and name not in instantiated]
+        self._root_set = set(self._roots)
+        self._roots_by_first: Dict[str, List[str]] = {}
 
     @staticmethod
     def _split_object(normalized: str) -> Tuple[str, Optional[str]]:
@@ -191,9 +206,61 @@ class FaultMapper:
         parts = [p for p in inst_path.split("/") if p]
         if len(parts) < 2:
             return []
+        # A path elaborated from a root module names exactly one instance.
+        # Walking it top-down costs the path depth; the bottom-up check below
+        # costs (copies of the leaf) x (copies of each ancestor), which blows
+        # up on netlists with thousands of uniquified wrapper modules.
+        top_down = self._resolve_top_down(parts)
+        if len(top_down) == 1:
+            return top_down
         candidates = self._by_name.get(parts[-1], [])
         return [(mod, inst) for mod, inst in candidates
                 if self._ancestors_match(parts, len(parts) - 1, mod, 0)]
+
+    def _resolve_top_down(self, parts: List[str]
+                          ) -> List[Tuple[str, Instance]]:
+        """Instances reached by elaborating *parts* from each root module."""
+        modules = self.conn.netlist.modules
+        found: List[Tuple[str, Instance]] = []
+        for root in self._roots_for(parts[0]):
+            rel = parts[1:] if parts[0] == root else parts
+            if not rel:
+                continue
+            scope = self._module_of_scope(root, tuple(rel[:-1]))
+            if scope is None or scope not in modules:
+                continue
+            inst = modules[scope].instances.get(rel[-1])
+            if inst is not None:
+                found.append((scope, inst))
+        return found
+
+    def _roots_for(self, first: str) -> List[str]:
+        """Root modules a path starting with *first* can begin in, memoised."""
+        roots = self._roots_by_first.get(first)
+        if roots is None:
+            modules = self.conn.netlist.modules
+            roots = [first] if first in self._root_set else [
+                root for root in self._roots
+                if first in modules[root].instances]
+            self._roots_by_first[first] = roots
+        return roots
+
+    def _module_of_scope(self, root: str, scope: Tuple[str, ...]
+                         ) -> Optional[str]:
+        """Module type of the instance path *scope* below *root*, memoised."""
+        key = (root, scope)
+        if key in self._scope_memo:
+            return self._scope_memo[key]
+        if not scope:
+            module: Optional[str] = root
+        else:
+            parent = self._module_of_scope(root, scope[:-1])
+            parent_module = self.conn.netlist.modules.get(parent or "")
+            inst = (parent_module.instances.get(scope[-1])
+                    if parent_module is not None else None)
+            module = inst.cell_type if inst is not None else None
+        self._scope_memo[key] = module
+        return module
 
     def _ancestors_match(self, parts: List[str], idx: int, module: str,
                          depth: int) -> bool:
@@ -216,12 +283,18 @@ class FaultMapper:
         # as the fault list quotes the full path, which is the usual case.
         if parent_name == module:
             return True
-        for parent_module, parent_inst in self._by_name.get(parent_name, []):
-            if parent_inst.cell_type != module:
-                continue
-            if self._ancestors_match(parts, idx - 1, parent_module, depth + 1):
-                return True
-        return False
+        parents = self._parents_by_type.get((parent_name, module))
+        if not parents:
+            return False
+        key = (tuple(parts[:idx]), module, depth)
+        cached = self._ancestor_memo.get(key)
+        if cached is not None:
+            return cached
+        matched = any(
+            self._ancestors_match(parts, idx - 1, parent_module, depth + 1)
+            for parent_module in parents)
+        self._ancestor_memo[key] = matched
+        return matched
 
     def _suffix_match(self, normalized: str) -> List[Tuple[str, Instance]]:
         """Find instances whose name is the last path segment of *normalized*.

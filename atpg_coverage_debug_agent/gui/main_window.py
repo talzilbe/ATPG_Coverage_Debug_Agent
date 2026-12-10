@@ -923,7 +923,7 @@ class MainWindow(QMainWindow):
             self.visualizer_panel.set_analysis_faults(s.last_faults)
         if s.custom_skills_dir:
             self.custom_skills_panel.set_custom_dir(s.custom_skills_dir)
-        self.autosave_check.setChecked(bool(getattr(s, "auto_save_report", False)))
+        self.autosave_check.setChecked(bool(getattr(s, "auto_save_report", True)))
 
     def _build_ui(self) -> None:
         central = QWidget(self)
@@ -971,6 +971,7 @@ class MainWindow(QMainWindow):
         self._discovery_relay = _DiscoveryRelay(self)
         self._discovery_relay.done.connect(self._apply_discovery)
         self.netlist_picker.checked.connect(self._on_netlist_checked)
+        self.outdir_picker.checked.connect(self._remember_outdir)
         #: The run folder last opened, its ATPG modes and the one shown.
         self._run_folder = ""
         self._run_modes: List[str] = []
@@ -1152,9 +1153,11 @@ class MainWindow(QMainWindow):
                   self.save_report_btn, self.export_btn, self.more_btn):
             btn_row.addWidget(b)
         self.autosave_check = QCheckBox("Auto-save report")
+        self.autosave_check.setChecked(True)
         self.autosave_check.setToolTip(
             "After Analyze, automatically save the JSON report into the Output "
-            "dir. You'll be asked for a name first (default derived from the "
+            "dir (on by default; you are asked for the folder if it is empty). "
+            "You'll be asked for a name first (default derived from the "
             "netlist, e.g. my_design.v.gz \u2192 my_design_atpg_report).")
         self.autosave_check.toggled.connect(self._save_settings)
         btn_row.addWidget(self.autosave_check)
@@ -1481,6 +1484,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self._error(f"Could not write the executive summary:\n{exc}")
             return
+        self._adopt_outdir(os.path.dirname(path))
         self.statusBar().showMessage(f"Executive summary saved: {path}")
 
 
@@ -1786,6 +1790,9 @@ class MainWindow(QMainWindow):
 
     def on_analyze(self) -> None:
         if self._queued:
+            if (self.autosave_check.isChecked()
+                    and not self._ensure_autosave_dir(self.netlist_picker.path())):
+                return
             self._save_settings()
             self._start_multi_analysis(list(self._queued))
             return
@@ -1821,6 +1828,8 @@ class MainWindow(QMainWindow):
 
         self._pending_save_path = None
         if self.autosave_check.isChecked():
+            if not self._ensure_autosave_dir(netlist):
+                return
             if not self._prompt_autosave_name(netlist):
                 return  # user cancelled the name dialog -> cancel Analyze
 
@@ -1959,6 +1968,37 @@ class MainWindow(QMainWindow):
         if outdir and os.path.isdir(outdir):
             return outdir
         return os.path.dirname(netlist) or os.getcwd()
+
+    def _ensure_autosave_dir(self, netlist: str) -> bool:
+        """Ask for an Output dir when auto-save has none; False if cancelled."""
+        outdir = self.outdir_picker.path()
+        if outdir and os.path.isdir(outdir):
+            return True
+        directory = QFileDialog.getExistingDirectory(
+            self, "Choose an Output dir for the auto-saved report",
+            os.path.dirname(netlist) if netlist else "")
+        if not directory:
+            self.statusBar().showMessage(
+                "Analyze cancelled: pick an Output dir, or untick "
+                "Auto-save report.")
+            self._set_inputs_collapsed(False)
+            return False
+        self.outdir_picker.set_path(directory)
+        self._remember_outdir()
+        return True
+
+    def _remember_outdir(self) -> None:
+        """Store the Output dir now, so it survives a GUI that is killed."""
+        path = self.outdir_picker.path()
+        if path == self._settings.last_output_dir:
+            return
+        self._settings.last_output_dir = path
+        self._settings.save()
+
+    def _adopt_outdir(self, directory: str) -> None:
+        """Fill an empty Output dir with the folder the user just saved into."""
+        if directory and not self.outdir_picker.path() and os.path.isdir(directory):
+            self.outdir_picker.set_path(directory)
 
     def _prompt_autosave_name(self, netlist: str) -> bool:
         """Ask for the auto-save report name; store the target path.
@@ -3003,6 +3043,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self._error(f"Could not write Markdown report:\n{exc}")
             return
+        self._adopt_outdir(os.path.dirname(path))
         self.statusBar().showMessage(f"Markdown report saved: {path}")
 
     def on_export_category_faults(self) -> None:
@@ -3029,6 +3070,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self._error(f"Could not write the category fault files:\n{exc}")
             return
+        self._adopt_outdir(directory)
         files = sum(1 for d in dumps for n in (d.csv_name, d.json_name) if n)
         self.statusBar().showMessage(
             f"{len(dumps)} category file set(s), {files} files, written to "
@@ -3046,6 +3088,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self._error(f"Could not write CSV report:\n{exc}")
             return
+        self._adopt_outdir(os.path.dirname(path))
         self.statusBar().showMessage(f"CSV report saved: {path}")
 
     def on_export_filtered_csv(self) -> None:
@@ -3080,6 +3123,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self._error(f"Could not write filtered CSV:\n{exc}")
             return
+        self._adopt_outdir(os.path.dirname(path))
         self.statusBar().showMessage(
             f"Filtered CSV saved: {path} ({len(visible_results)} rows)")
 
@@ -3443,6 +3487,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self._error(f"Could not save report:\n{exc}")
             return
+        self._adopt_outdir(os.path.dirname(path))
         self.statusBar().showMessage(f"Report saved: {path}")
 
     def on_load_report(self) -> None:
