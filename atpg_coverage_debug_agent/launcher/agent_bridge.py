@@ -45,6 +45,16 @@ PROGRESS_INTERVAL = 5.0
 KIND_STATUS = "status"
 KIND_RUN = "run"
 
+#: ``run`` value that sends one script to every open session.
+RUN_BOTH = "both"
+
+_RUN_PARAM = {
+    "type": "str", "default": "",
+    "description": ("Which run's session, when two runs are compared and "
+                    "each has a session: 'A' (baseline), 'B' (new) or the "
+                    "run label from tessent_session_status. Empty = the run "
+                    "open in the main tabs.")}
+
 _ID_RE = re.compile(r"^[a-f0-9]{12}$")
 
 #: Tools exposed only by the MCP server (the Copilot CLI backend): they need
@@ -54,8 +64,9 @@ TESSENT_TOOL_SPECS: Dict[str, Dict[str, Any]] = {
         "description": (
             "Whether a live Tessent Visualizer session is attached to this "
             "conversation, whether it accepts agent commands, and which design "
-            "inputs it was launched with. Call this before tessent_run. Needs "
-            "no approval."),
+            "inputs it was launched with. Comparing two runs, 'sessions' "
+            "lists one entry per run that has a session. Call this before "
+            "tessent_run. Needs no approval."),
         "params": {},
     },
     "tessent_run": {
@@ -70,6 +81,21 @@ TESSENT_TOOL_SPECS: Dict[str, Dict[str, Any]] = {
         "params": {
             "script": {"type": "str",
                        "description": "Tcl to run at the tool prompt."},
+            "reason": {"type": "str",
+                       "description": "Why you need it, shown to the user."},
+            "run": _RUN_PARAM,
+        },
+    },
+    "tessent_run_both": {
+        "description": (
+            "Comparing two runs that both have a live Tessent session: run "
+            "the SAME script in both (one user approval) and return both "
+            "results side by side under 'runs'. Use it for like-for-like "
+            "evidence, e.g. report_statistics, or analyze_fault on a fault "
+            "whose path is the same in both runs."),
+        "params": {
+            "script": {"type": "str",
+                       "description": "Tcl to run at both tool prompts."},
             "reason": {"type": "str",
                        "description": "Why you need it, shown to the user."},
         },
@@ -98,12 +124,19 @@ TESSENT_TOOL_SPECS: Dict[str, Dict[str, Any]] = {
                            "description": "Also run report_statistics."},
             "reason": {"type": "str",
                        "description": "Why you need it, shown to the user."},
+            "run": dict(_RUN_PARAM, description=(
+                "Comparing two runs: 'A' measures the baseline run in its own "
+                "session (sampling A's fault list; kept with the comparison, "
+                "never folded into B's report). Empty = the run open in the "
+                "main tabs.")),
         },
     },
 }
 
 #: Where a collected measurement is left for the GUI to fold into the report.
 LIVE_EVIDENCE_FILE = "tool_evidence_live.json"
+#: The same for the comparison's baseline run (kept with the comparison).
+BASELINE_EVIDENCE_FILE = "tool_evidence_baseline.json"
 
 
 class BridgeError(Exception):
@@ -117,17 +150,21 @@ class TessentRequest:
     script: str = ""
     reason: str = ""
     created: float = 0.0
+    #: Target run ("" = the run open in the main tabs, or RUN_BOTH).
+    run: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
         return {"id": self.id, "kind": self.kind, "script": self.script,
-                "reason": self.reason, "created": self.created}
+                "reason": self.reason, "created": self.created,
+                "run": self.run}
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "TessentRequest":
         return cls(id=str(data.get("id", "")), kind=str(data.get("kind", "")),
                    script=str(data.get("script", "")),
                    reason=str(data.get("reason", "")),
-                   created=float(data.get("created", 0.0) or 0.0))
+                   created=float(data.get("created", 0.0) or 0.0),
+                   run=str(data.get("run", "") or ""))
 
 
 def bridge_dir(work_dir: str, create: bool = True) -> str:
@@ -173,7 +210,7 @@ def _withdrawn_path(bridge: str, req_id: str) -> str:
 
 
 def submit(bridge: str, kind: str, script: str = "",
-           reason: str = "") -> TessentRequest:
+           reason: str = "", run: str = "") -> TessentRequest:
     """Write a request for the GUI and return it."""
     if kind not in (KIND_STATUS, KIND_RUN):
         raise BridgeError(f"unknown request kind: {kind!r}")
@@ -181,7 +218,8 @@ def submit(bridge: str, kind: str, script: str = "",
         raise BridgeError("no script given")
     req = TessentRequest(id=secrets.token_hex(6), kind=kind,
                          script=(script or "").strip(),
-                         reason=(reason or "").strip(), created=time.time())
+                         reason=(reason or "").strip(), created=time.time(),
+                         run=(run or "").strip())
     _write_json(_req_path(bridge, req.id), req.as_dict())
     return req
 
@@ -289,11 +327,14 @@ def call_tool(name: str, arguments: Dict[str, Any], work_dir: str,
                                "only while the GUI that started this "
                                "conversation is open.")
         return data
-    if name == "tessent_run":
+    if name in ("tessent_run", "tessent_run_both"):
         script = str(arguments.get("script", "") or "")
         if not script.strip():
             return {"status": "error", "message": "'script' is required."}
-        req = submit(bridge, KIND_RUN, script, str(arguments.get("reason", "")))
+        run = (RUN_BOTH if name == "tessent_run_both"
+               else str(arguments.get("run", "") or ""))
+        req = submit(bridge, KIND_RUN, script, str(arguments.get("reason", "")),
+                     run=run)
         return wait_for_response(bridge, req.id, approval_timeout(),
                                  on_tick=on_tick)
     raise BridgeError(f"unknown tessent tool: {name}")

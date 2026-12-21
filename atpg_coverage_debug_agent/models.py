@@ -559,3 +559,6 @@ class AnalysisReport:
     #: shows within seconds of starting an analysis and refreshes once the
     #: netlist stages finish.
     executive: Any = None
+    #: Which fault model was analysed and how that was decided
+    #: (``analysis.fault_model.FaultModelInfo``). ``None`` = stuck-at.
+    fault_model: Any = None

@@ -217,6 +217,8 @@ class VisualizerInputs:
     phase: str = ""
     #: The profile's per-launch options; a missing key uses its default.
     options: Dict[str, bool] = field(default_factory=dict)
+    #: ``transition`` for an at-speed run; ``""`` = stuck-at.
+    fault_model: str = ""
 
     def as_dict(self) -> Dict[str, object]:
         return {
@@ -231,6 +233,7 @@ class VisualizerInputs:
             "run_dir": self.run_dir,
             "phase": self.phase,
             "options": dict(self.options),
+            "fault_model": self.fault_model,
         }
 
     @classmethod
@@ -250,6 +253,7 @@ class VisualizerInputs:
             phase=str(data.get("phase", "")),
             options={str(k): bool(v)
                      for k, v in dict(data.get("options") or {}).items()},
+            fault_model=str(data.get("fault_model", "") or ""),
         )
 
 
@@ -587,7 +591,12 @@ def build_commands(profile: ToolProfile, inputs: VisualizerInputs,
     commands: List[str] = []
     if profile.commands.context:
         commands.append(profile.commands.context)
+    model_commands = list(profile.commands.fault_type.get(
+        (inputs.fault_model or "").strip().lower(), []))
     for entry in active_load_entries(profile, inputs):
+        if entry.key == "faults" and model_commands:
+            commands.extend(model_commands)
+            model_commands = []
         if entry.kind == KIND_STATIC:
             commands.append(_static_command(entry, inputs))
             continue

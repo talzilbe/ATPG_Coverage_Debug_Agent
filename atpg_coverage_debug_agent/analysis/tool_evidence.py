@@ -278,12 +278,14 @@ def apply_tool_evidence(report: Any, evidence: Optional[ToolEvidence]) -> Any:
             _override_category(category, measured)
             changed = True
     if changed:
+        from .fault_model import model_of
         from .recommend import build_recommendations
         stats = (getattr(report, "relevant_statistics", None)
                  or getattr(report, "statistics", None))
         if stats is not None:
             report.recommendations = build_recommendations(
-                stats, report.selected_categories)
+                stats, report.selected_categories,
+                fault_model=model_of(report))
 
     report.tool_evidence = evidence
     notes = list(evidence.warnings)

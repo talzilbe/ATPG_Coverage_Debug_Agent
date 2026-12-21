@@ -39,8 +39,9 @@ def _skill_md_candidates() -> tuple[str, ...]:
 
 _FALLBACK_CONTENT = """# dft-atpg-debug
 
-Root-cause ATPG stuck-at coverage loss from a gate-level netlist, a Tessent
-fault list (AU/UO/UC faults) and the ATPG constraint dofile.
+Root-cause ATPG stuck-at or at-speed (transition) coverage loss from a
+gate-level netlist, a Tessent fault list (AU/UO/UC faults) and the ATPG
+constraint dofile.
 
 ## Procedure (summary)
 1. Parse the fault list and compute the fault-class census (DS/DI vs
@@ -86,8 +87,9 @@ class DftAtpgDebugSkill(SkillBase):
     skill_id = "dft_atpg_debug"
     display_name = "DFT/ATPG Coverage Debug"
     description = (
-        "Root-cause ATPG stuck-at coverage loss (AU/UO/UC) from the netlist, "
-        "fault list and constraints, following the dft-atpg-debug methodology."
+        "Root-cause ATPG stuck-at or at-speed (transition) coverage loss "
+        "(AU/UO/UC) from the netlist, fault list and constraints, following "
+        "the dft-atpg-debug methodology."
     )
     default_enabled = True
 

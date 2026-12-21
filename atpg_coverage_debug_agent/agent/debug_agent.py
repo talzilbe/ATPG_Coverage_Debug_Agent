@@ -794,6 +794,43 @@ def _open_questions_payload(report: Any, agentic: bool = False) -> List[str]:
     return lines
 
 
+def _vals(report: Any) -> Tuple[str, str]:
+    from ..analysis.fault_model import model_of, value_label
+    model = model_of(report)
+    return value_label(model, "0"), value_label(model, "1")
+
+
+def _fault_model_lines(report: Any) -> List[str]:
+    """An at-speed briefing; nothing for stuck-at, whose prompt is the default."""
+    from ..analysis.fault_model import info_of
+    info = info_of(report)
+    if not info.is_transition:
+        return []
+    lines = [
+        "## Fault Model: TRANSITION (AT-SPEED)",
+        f"- {info.describe()}. Evidence: {info.evidence or 'none recorded'}.",
+        "- Fault value 0 = slow-to-rise (str), 1 = slow-to-fall (stf). Every "
+        "'sa0'/'sa1' wording in the instructions above means str/stf here.",
+        "- A transition fault needs a launch and a capture at speed. Beyond "
+        "the structural causes, coverage is shaped by the run's at-speed "
+        "restrictions: inputs held between launch and capture (holdpi), "
+        "outputs not observed at speed, clock restrictions and clock "
+        "controls, false and multicycle paths, and sequential depth (two "
+        "cycles per pattern). Weigh these before structural explanations, "
+        "especially for AU without a subtype.",
+        "- Compare with a stuck-at run of the same design when one exists: "
+        "loss present at speed only points at the restrictions above.",
+    ]
+    if info.settings:
+        lines.append("- At-speed settings read from the run's dofiles "
+                     "(verbatim):")
+        lines.extend(f"    {s}" for s in info.settings)
+    for warning in info.warnings:
+        lines.append(f"- NOTE: {warning}")
+    lines.append("")
+    return lines
+
+
 def _triage_payload(report: Any) -> List[str]:
     """Serialise the offline triage conclusions and the ranked fix plan.
 
@@ -811,6 +848,7 @@ def _triage_payload(report: Any) -> List[str]:
     stats = getattr(report, "statistics", None)
     if stats is None:
         return []
+    v0, v1 = _vals(report)
 
     lines: List[str] = ["## Offline Triage Conclusions (report section S4)"]
     lines.append(
@@ -833,7 +871,7 @@ def _triage_payload(report: Any) -> List[str]:
             f"detected, possibly-detected and undetectable classes are "
             f"excluded by design. These counts must NOT be summed against "
             f"'Total faults analysed'. Complete census: {CENSUS_HOME}. "
-            f"(category | faults | % of all | sa0 | sa1 | imbalance):")
+            f"(category | faults | % of all | {v0} | {v1} | imbalance):")
         for st in shown:
             lines.append(f"    {st.subclass_id} | {st.count} | {st.pct:.2f}% | "
                          f"{st.sa0} | {st.sa1} | {st.sa_asymmetry:.2f}")
@@ -863,8 +901,8 @@ def _triage_payload(report: Any) -> List[str]:
                 f"{len(clusters.clusters)} cluster(s) at depth {clusters.depth}.")
             for cluster in clusters.clusters[:3]:
                 lines.append(f"    {cluster.prefix} | {cluster.count} faults | "
-                             f"{cluster.pct:.1f}% | sa0={cluster.sa0} "
-                             f"sa1={cluster.sa1}")
+                             f"{cluster.pct:.1f}% | {v0}={cluster.sa0} "
+                             f"{v1}={cluster.sa1}")
 
         att = getattr(cat, "attribution", None)
         if att is not None and att.attributed:
@@ -941,6 +979,7 @@ def _census_block(report: Any) -> Tuple[List[str], bool]:
     to hold the difference.
     """
     census = build_census(report)
+    v0, v1 = _vals(report)
     lines: List[str] = []
     if not census.entries:
         return ["- Fault class census: no faults were parsed."], False
@@ -962,8 +1001,8 @@ def _census_block(report: Any) -> Tuple[List[str], bool]:
         lines.append(f"    {role.role} ({role.label}): {role.count}")
         for entry in printed:
             lines.append(f"        {entry.subclass}: {entry.count} "
-                         f"({entry.pct:.2f}%, sa0={entry.sa0} "
-                         f"sa1={entry.sa1})")
+                         f"({entry.pct:.2f}%, {v0}={entry.sa0} "
+                         f"{v1}={entry.sa1})")
     rec = census.reconciliation()
     if partial:
         lines.append(
@@ -1152,6 +1191,7 @@ def build_user_payload(report: Any, max_faults: int = 200,
     lines.append("")
     lines.extend(build_handoff_manifest(report, max_faults, census_partial,
                                         agentic=agentic))
+    lines.extend(_fault_model_lines(report))
     lines.append("## Summary")
     lines.append(f"- Total faults analysed: {s.total_faults}")
     lines.append(f"- Coverage-loss faults (AU/UO/UC): {s.coverage_loss_count}")

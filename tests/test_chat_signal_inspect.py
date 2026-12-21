@@ -188,7 +188,8 @@ def test_main_window_routes_the_agent_signal_to_the_visualizer(qapp, report,
         win._apply_report(report)
         shown = []
         monkeypatch.setattr(win.visualizer_panel, "show_signal",
-                            lambda obj, action=None: shown.append(obj) or False)
+                            lambda obj, action=None, key=None:
+                            shown.append(obj) or False)
         win.agent_panel.signal_inspect_requested.emit("top/u_alu/U1/Y")
         assert shown == ["top/u_alu/U1/Y"]
         # A refusal moves the user to where the reason is displayed.

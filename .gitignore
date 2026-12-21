@@ -45,3 +45,6 @@ TTLC_test/
 # OS / misc
 .DS_Store
 Thumbs.db
+
+# Work saved for "Reopen on a heavier machine"
+.handoffs/

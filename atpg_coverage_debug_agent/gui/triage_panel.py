@@ -150,10 +150,10 @@ _ACTIONABLE_COLOURS = {
 _VERDICT_COL = _CATEGORY_HEADERS.index("Worth acting on")
 
 
-def plain_meaning(subclass_id: str) -> tuple:
+def plain_meaning(subclass_id: str, fault_model: str = "") -> tuple:
     """(short title, longer meaning) for a fault category, or ('', '')."""
     from ..knowledge.subclasses import describe_subclass
-    info = describe_subclass(subclass_id or "")
+    info = describe_subclass(subclass_id or "", fault_model or None)
     if info is None:
         return "", ""
     return info.title, info.meaning
@@ -192,6 +192,7 @@ class TriagePanel(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._report: Any = None
+        self._model = "stuck"
         self._categories: List[Any] = []
         self._recommendations: List[Any] = []
         self._build_ui()
@@ -351,6 +352,8 @@ class TriagePanel(QWidget):
         from ..analysis.fix_plan_edits import effective_plan
 
         self._report = report
+        from ..analysis.fault_model import model_of
+        self._apply_value_labels(model_of(report))
         self._categories = list(getattr(report, "selected_categories", None)
                                 or [])
         # The plan shown is the offline plan with the agent's edits overlaid.
@@ -361,6 +364,18 @@ class TriagePanel(QWidget):
         self._populate_fixes()
         self.export_categories_btn.setEnabled(bool(self._categories))
         self._set_empty(False)
+
+    def _apply_value_labels(self, model: str) -> None:
+        """Name the 0/1 columns sa0/sa1 or str/stf after the fault model."""
+        from ..analysis.fault_model import value_label
+        self._model = model
+        for value, cat_col, tree_col in (("0", 4, 3), ("1", 5, 4)):
+            label = value_label(model, value)
+            item = self.category_table.horizontalHeaderItem(cat_col)
+            item.setText(label)
+            item.setToolTip(f"Faults that are "
+                            f"{value_label(model, value, long=True)}.")
+            self.cluster_tree.headerItem().setText(tree_col, label)
 
     def refresh_fix_plan(self) -> None:
         """Re-read the fix plan (after the agent recorded an edit)."""
@@ -377,6 +392,7 @@ class TriagePanel(QWidget):
     def clear(self) -> None:
         """Reset every view to its empty state."""
         self._report = None
+        self._apply_value_labels("stuck")
         self._categories = []
         self._recommendations = []
         self.totals_label.setText(
@@ -410,7 +426,7 @@ class TriagePanel(QWidget):
         for row, stat in enumerate(rows):
             category = by_id.get(stat.subclass_id)
             verdict = getattr(category, "verdict", None)
-            title, meaning = plain_meaning(stat.subclass_id)
+            title, meaning = plain_meaning(stat.subclass_id, self._model)
             values = [
                 stat.subclass_id,
                 title or "—",

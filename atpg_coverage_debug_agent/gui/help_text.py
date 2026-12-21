@@ -99,7 +99,9 @@ removed: everything else is one click away, and this table says where.</p>
     <td>Close that window, or click <b class="k">Dock back</b>.</td></tr>
 <tr><td>The full report in a browser</td>
     <td><b class="k">Open Report in Browser</b> (Summary tab) or the link in
-    the Summary box.</td></tr>
+    the Summary box. A plain click opens the view shown in the Summary tab;
+    <b>&#9662;</b> picks the <i>Full technical report</i> or the
+    <i>Executive summary</i>.</td></tr>
 <tr><td>This guide</td><td><b>Help &rarr; User Guide</b>, or <code>F1</code>.</td></tr>
 </table>
 <p>Hover any column header in the tables, or any button, for a one-line
@@ -115,6 +117,17 @@ explanation.</p>
     <td>Tessent MTFI fault list or a flat <code>&lt;class&gt; &lt;value&gt;
     &lt;path&gt;</code> list. Dotted subtypes (e.g. <code>AU.NOFAULTS</code>,
     <code>AU.TC</code>) are preserved.</td></tr>
+<tr><td><b class="k">Fault model</b> (under the fault list)</td>
+    <td>Stuck-at or transition (at-speed). <b>Auto-detect</b> reads the
+    fault list's <code>FaultType</code> header, then the run's own dofiles
+    (<code>set_fault_type</code> / <code>ATPG_FAULT_MODE</code>), then the
+    file and folder names; stuck-at when nothing says otherwise. The note
+    beside it says what was detected and from where. For an at-speed run the
+    reports and Agent Smith name 0/1 as slow-to-rise / slow-to-fall
+    (<code>str</code>/<code>stf</code>), list the run's at-speed settings
+    (holdpi, clock restriction, ...) and use the at-speed fixes. A fault list
+    holding both models is analysed for one of them (the one with more loss,
+    unless you pick).</td></tr>
 <tr><td><b class="k">Constraints (optional .do)</b></td>
     <td>Tessent constraint / dofile commands (force, disable, clock, reset,
     tie…). Used to attribute constraint-induced coverage loss. When the run
@@ -305,7 +318,7 @@ report in a browser.</p>
 subtype breakdown, top
 root causes, module and instance hotspots, and any analyst note. Click
 <b>Open Report in Browser</b> for the full-fidelity version (and a shareable
-local link).</p>
+local link); its <b>&#9662;</b> opens the executive summary instead.</p>
 <p>Section&nbsp;3 of that report, <b>Evidence Quality &amp; Scan Evidence</b>,
 is worth reading before anything else. It splits the coverage loss into what
 the analysis can and cannot stand behind:</p>
@@ -556,7 +569,8 @@ dominant prefix is a <b>pointer</b>, not a diagnosis.</p>
       sized. Even sizing usually means a replicated structure rather than one
       broken block.</li>
   <li class="step"><b>Stuck-at asymmetry</b> &mdash; a strong skew towards
-      sa0 or sa1 points at a value held fixed upstream.</li>
+      sa0 or sa1 (slow-to-rise or slow-to-fall at speed) points at a value
+      held fixed upstream.</li>
   <li class="step"><b>Depth</b> &mdash; how deep the loss had to be traced
       before it localised.</li>
 </ul>
@@ -925,7 +939,14 @@ session, the agent offers to open the <b>Tessent Visualizer</b> tab first
           the box under the chat; you may edit the script first or
           <b class="k">Reject</b> it. The agent gets the return value and the
           transcript the tool printed, and is told if you edited the
-          script.</td></tr>
+          script. Comparing two runs that each have a session, the agent names
+          the run (<code>run='A'</code> or <code>'B'</code>); the approval box
+          says which session the script runs in.</td></tr>
+      <tr><td><code>tessent_run_both</code></td><td>Copilot CLI backend
+          only. Comparing two runs that both have a live session: one script,
+          <i>one</i> approval, run in both sessions; the agent gets the two
+          results side by side (for example <code>report_statistics</code> in
+          A and in B).</td></tr>
       <tr><td><code>tessent_collect_evidence</code></td><td>Copilot CLI
           backend only. Measures in your <i>live</i> session what the offline
           analysis only estimated: one script &mdash; shown to you for
@@ -1488,7 +1509,10 @@ twice.</p>
       follow-up questions in its chat. <b>&larr; Back to Compare Runs</b>
       returns here; <b>Stop comparing</b> makes it a normal single-run agent
       again. If the agent is not set up yet (Copilot CLI or sign-in
-      missing), you are told what is missing instead.</li>
+      missing), you are told what is missing instead. With no Tessent
+      Visualizer session open you are offered to open one first, as with
+      <b>Run Agent Smith</b>. Comparing a stuck-at run with an at-speed run
+      is flagged as not comparable and asks before the agent starts.</li>
 </ol>
 <p><b>Export</b> (button, or What next?) writes the comparison as an HTML or
 Markdown report, including the agent's explanation once it has run.
@@ -1536,6 +1560,29 @@ again).</p>
       do, the fixes that apply with their commands, and example faults. Below
       it, <b>Did A's fixes work?</b> measures each fix A's plan proposed; tick
       the ones you applied and save them to the fix history.</li>
+</ul>
+
+<a name="compare_tessent"></a><h3>A Tessent session for each run</h3>
+<p>The <b>Tessent Visualizer for each run</b> row opens the real tool on run A,
+run B, or both, so you can look at both designs and Agent Smith can run the
+same command in each to see where coverage was lost or gained.</p>
+<ul>
+  <li>With no session open, both runs are offered, and <b>Open both&hellip;</b>
+      asks whether to start them <i>one after another</i> (the second starts
+      once the first has loaded &mdash; recommended, it halves the peak load)
+      or <i>both now</i>.</li>
+  <li>The <b>main</b> session belongs to the run you analysed (or, with two
+      loaded runs, run A). When it is already open, only the other run is
+      offered.</li>
+  <li>The <b>Tessent Visualizer</b> tab gets a <b>Session</b> selector: each
+      run keeps its own form, status and log. Right-click <i>Open signal in
+      Tessent Visualizer</i> goes to the session of the run in the main
+      tabs.</li>
+  <li>The agent sees one session per run: <code>tessent_run</code> with
+      <code>run='A'</code>/<code>'B'</code>, <code>tessent_run_both</code>, and
+      <code>tessent_collect_evidence</code> with <code>run='A'</code>, which
+      samples A's own fault list. Run A's measurements stay with the
+      comparison; they never change run B's report or fix plan.</li>
 </ul>
 
 <h3>How a moved fault gets its cause</h3>
@@ -1718,6 +1765,48 @@ same for the input files and the action buttons.</p>
 <p>Every shortcut the application defines. The menus show the same keys next
 to each command.</p>
 <!--SHORTCUT_TABLE-->
+
+<a name="machine"></a><h3>Machine Check &mdash; is this machine big enough?</h3>
+<p>Large partitions need a lot of memory: peak use is roughly ten times the
+uncompressed fault list plus netlist (a 4-million-fault partition takes about
+12 GB), and a Tessent session on a large design can need 16 GB or more. On a
+small machine the app and the agent can fail in unexpected ways.</p>
+<ul>
+  <li>The <b>Machine</b> chip in the status bar shows the memory available
+      now; click it (or <b>Help &rarr; Machine Check&hellip;</b>) for the
+      host, its memory, any memory cap, and roughly what fits.</li>
+  <li>At start-up a host with less than 32 GB (or a cap below that) gets
+      one notice; tick <b>Don't warn me again on this host</b> to silence
+      it.</li>
+  <li>Before <b>Analyze</b> or a comparison that analyses files, the app
+      estimates the memory needed and asks first when it will not fit.
+      Before a local Tessent launch it offers <i>heavy mode</i> instead.</li>
+  <li>While you work, a notice appears when less than 10% of memory is
+      left, and an analysis that runs out of memory says so plainly.</li>
+</ul>
+
+<a name="reopen"></a><h3>Reopen on a heavier machine</h3>
+<p><b>Help &rarr; Reopen on a Heavier Machine&hellip;</b> (also in the Machine
+Check and in the memory warnings) moves the app to a bigger machine with
+everything you loaded: the reports and partitions, the comparison of both
+runs, the agent conversation and each Tessent session's launch form.</p>
+<ul>
+  <li><b>Netbatch</b>: pick the memory (preselected from the estimate) and
+      cores; the old window shows the job's queue status and closes once
+      the new window has loaded your work. Cancel removes the job.</li>
+  <li><b>A host I name</b>: needs password-less ssh; <b>Check host</b> shows
+      its memory first.</li>
+  <li>The work is saved in the run's workarea or the agent's folder (never
+      your quota-limited home folder); both machines must see it. Your
+      GitHub token travels in a private file readable only by you, deleted
+      as soon as the new window has read it.</li>
+  <li>The new window opens on your display, so start the app from a VNC or
+      desktop session (an ssh-forwarded <code>localhost</code> display
+      cannot be reached from another machine).</li>
+  <li>Tessent sessions stay open on the old machine but only answer the
+      machine that launched them: relaunch them from the Tessent Visualizer
+      tab, whose forms are already filled in.</li>
+</ul>
 """
 
 #: User Guide section anchors, inserted before these headings.

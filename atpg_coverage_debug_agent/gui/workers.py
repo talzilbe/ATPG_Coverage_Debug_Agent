@@ -13,6 +13,10 @@ from ..models import AnalysisReport
 
 logger = logging.getLogger(__name__)
 
+OUT_OF_MEMORY = ("Out of memory: this machine could not hold the analysis. "
+                 "Reopen the app on a heavier machine (Help > Machine "
+                 "Check) and analyse again.")
+
 
 def _progress_or_cancel(signal):
     """A progress callback that also stops the run once Cancel was pressed."""
@@ -57,6 +61,10 @@ class AnalysisWorker(QObject):
             )
         except AnalysisCancelled:
             self.cancelled.emit()
+            return
+        except MemoryError:
+            logger.exception("Analysis ran out of memory")
+            self.failed.emit(OUT_OF_MEMORY)
             return
         except Exception as exc:  # report all errors to the UI gracefully
             logger.exception("Analysis failed")
@@ -114,6 +122,10 @@ class MultiAnalysisWorker(QObject):
             )
         except AnalysisCancelled:
             self.cancelled.emit()
+            return
+        except MemoryError:
+            logger.exception("Multi-partition analysis ran out of memory")
+            self.failed.emit(OUT_OF_MEMORY)
             return
         except Exception as exc:  # report all errors to the UI gracefully
             logger.exception("Multi-partition analysis failed")

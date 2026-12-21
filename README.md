@@ -53,6 +53,11 @@ same deterministic tools.
   investigation gets its own CSV and JSON holding *every* fault in it, so a
   bucket can be debugged, loaded into pandas, or read by Agent Smith without
   re-deriving which faults belong to it.
+- **Stuck-at and at-speed (transition) runs** &mdash; the fault model is read
+  from the fault list header, the run's dofiles or the file names (or picked
+  in the GUI / with `--fault-model`). At-speed reports use slow-to-rise /
+  slow-to-fall, list the run's at-speed settings and propose at-speed fixes;
+  stuck-at results are unchanged.
 
 **Core analysis**
 
@@ -337,6 +342,12 @@ When the GUI is open, sign in once: see
 - Optional, **only** for Agent Smith's *GitHub Copilot CLI* backend:
   **Node.js 18+ / npm** (or a prebuilt `copilot` binary). See
   [Installing the GitHub Copilot CLI](#installing-the-github-copilot-cli-for-agent-smith).
+- **Memory:** peak use is about ten times the uncompressed fault list plus
+  netlist (measured: 0.9 M faults ≈ 3.4 GB, 4.1 M ≈ 12.8 GB, 6.1 M at-speed
+  ≈ 16.5 GB). Use a machine with **32 GB or more** for real partitions; a
+  local Tessent session on a large design needs 16 GB or more on top. The GUI
+  warns on smaller machines and can reopen itself on a heavier one (see
+  [Machine check](#machine-check-and-reopening-on-a-heavier-machine)).
 
 ### Set up the Python environment
 
@@ -481,6 +492,38 @@ on the comparison straight away (no need to run it first; follow-up chat
 works as usual, tool `compare_runs`), and **Export** writes it as
 HTML or Markdown. The tab walks through four numbered steps; Help section 8
 has the full walkthrough.
+
+**A Tessent session for each run.** The *Tessent Visualizer for each run* row
+opens the real tool on run A, run B or both (one after another, or both at
+once — you choose). The main session belongs to the analysed run (or run A);
+when it is open only the other run is offered. The Tessent Visualizer tab gets
+a *Session* selector, and Agent Smith can target a run
+(`tessent_run` with `run='A'`/`'B'`), run one script in both with a single
+approval (`tessent_run_both`), and measure run A with
+`tessent_collect_evidence run='A'` — kept with the comparison, never folded
+into run B's report.
+
+### Machine check and reopening on a heavier machine
+
+The status bar's **Machine** chip shows the memory available now; click it
+(or **Help → Machine Check…**) for details. The GUI warns once at start-up on
+a host below 32 GB (per host, can be silenced), estimates the memory an
+analysis needs before it starts, warns when memory is nearly exhausted, and
+offers heavy mode before a local Tessent launch on a small machine.
+`ATPG_MACHINE_CHECK=0` turns the checks off; `ATPG_MACHINE_MIN_GB` changes
+the 32 GB threshold.
+
+**Help → Reopen on a Heavier Machine…** saves everything loaded (reports,
+partitions, both compared runs, the agent conversation, the Tessent launch
+forms) to the run's workarea or the clone's `.handoffs/` folder (never the
+quota-limited home), then starts the app there through **Netbatch** (memory
+class preselected from the estimate; the old window shows the queue status
+and closes when the new one has loaded the work) or **ssh** to a host you name
+(password-less ssh). The GitHub token travels in a 0600 file that the new
+window deletes on reading. Start the GUI from a VNC/desktop session: an
+ssh-forwarded `localhost` display cannot be reached from another machine.
+Tessent sessions stay on the old machine; relaunch them from the prefilled
+forms.
 
 ### Updates
 
@@ -714,6 +757,7 @@ code on fatal errors (`2` for bad inputs, `1` for unexpected failures).
 | Option | Effect |
 | --- | --- |
 | `--fix-limit N` | How many fix proposals to print (default 5). |
+| `--fault-model auto\|stuck\|transition` | Fault model of the list (default `auto`: header, then the run's dofiles, then the file names). Also applies to `--explain`. |
 | `--explain SUBCLASS` | Explain a class such as `AU.TC` &mdash; what it means, its usual causes, the evidence that would confirm it and the fixes that apply &mdash; then exit. Needs no input files. |
 
 ```bash

@@ -30,6 +30,8 @@ def _isolated_user_profile_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("ATPG_CTHAI_CATALOG", str(tmp_path / "no_cthai.json"))
     # Every MainWindow would otherwise ask GitHub for a newer version.
     monkeypatch.setenv("ATPG_UPDATE_CHECK", "0")
+    # The test host's memory must not pop warnings in GUI tests.
+    monkeypatch.setenv("ATPG_MACHINE_CHECK", "0")
     # Panels must neither read the developer's real GitHub token nor write
     # a test token into their store (shutdown() saves the field).
     from atpg_coverage_debug_agent.config import credentials
@@ -37,6 +39,17 @@ def _isolated_user_profile_dir(tmp_path, monkeypatch):
                         tmp_path / "creds" / "credentials.json")
     monkeypatch.setattr(credentials, "_keyring", lambda: None)
     monkeypatch.delenv(credentials.HANDOFF_ENV, raising=False)
+    monkeypatch.delenv(credentials.HANDOFF_FILE_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _instant_visualizer_ping(monkeypatch):
+    """Fake control channels never answer a ping; treat them as at the prompt."""
+    from atpg_coverage_debug_agent.gui import visualizer_panel
+    from atpg_coverage_debug_agent.launcher.live_session import PING_READY
+    monkeypatch.setattr(visualizer_panel.VisualizerPanel, "_start_ping",
+                        staticmethod(lambda _s: {"done": True,
+                                                 "result": PING_READY}))
 
 
 @pytest.fixture

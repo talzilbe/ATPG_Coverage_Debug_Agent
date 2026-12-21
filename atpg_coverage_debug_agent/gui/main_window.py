@@ -15,6 +15,7 @@ import threading
 import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import List, Optional
 
 from PySide6.QtCore import QByteArray, QObject, Qt, QThread, QTimer, QUrl, Signal
@@ -36,15 +37,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, updater
+from .. import __version__, machine, updater
 from ..app import AnalysisInputs, PartitionInputs, _design_name
 from ..agent import cth_models
 from ..analysis import investigate, report_edit
+from ..analysis.fault_model import (detect_fault_model, model_choices,
+                                    peek_header)
 from ..analysis.input_discovery import (
     InputDiscovery, RunDiscovery, discover_inputs, discover_run, find_run_modes,
 )
 from ..config import credentials
 from ..config.settings import AppSettings
+from ..launcher import relocate
+from ..launcher.visualizer import (LaunchInputError, job_remove_argv,
+                                   job_status_argv, parse_job_status,
+                                   read_job_id)
 from ..models import AnalysisReport, FaultAnalysisResult
 from ..reporting.csv_report import write_csv
 from ..reporting.executive_report import build_executive_html
@@ -67,8 +74,10 @@ from . import reopen, shortcuts, theme
 from .toast import Toast
 from .compare_panel import ComparePanel
 from .triage_panel import TriagePanel
-from .visualizer_panel import VisualizerPanel
-from .workers import start_worker, start_multi_worker
+from .visualizer_panel import (MAIN_SLOT, OTHER_SLOT, VisualizerPanel,
+                               run_keys)
+from .workers import OUT_OF_MEMORY, start_worker, start_multi_worker
+from . import machine_check
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +410,12 @@ _HANDOFF_TEXT = {
                "ended": "The new version exited",
                "cancelled": "Restart cancelled; this window keeps running "
                             "the version it started with."},
+    "heavy": {"title": "Reopen on a heavier machine",
+              "opening": "Opening the app on the other machine…",
+              "start_failed": "Could not reopen on the other machine",
+              "ended": "The connection to the other machine ended",
+              "cancelled": "Reopen on a heavier machine cancelled; keep "
+                           "working here."},
 }
 
 
@@ -963,6 +978,24 @@ class MainWindow(QMainWindow):
                 fill_row.addWidget(self.autofill_check)
                 fill_row.addStretch(1)
                 inputs_layout.addLayout(fill_row)
+            if picker is self.faults_picker:
+                model_row = QHBoxLayout()
+                model_row.addSpacing(236)
+                model_row.addWidget(QLabel("Fault model:"))
+                self.fault_model_combo = QComboBox()
+                for label, value in model_choices():
+                    self.fault_model_combo.addItem(label, value)
+                self.fault_model_combo.setToolTip(
+                    "Stuck-at or transition (at-speed). Auto-detect reads the "
+                    "fault list header, then the run's dofiles, then the file "
+                    "names; stuck-at when nothing says otherwise.")
+                self.fault_model_combo.currentIndexChanged.connect(
+                    lambda *_: self._update_fault_model_note())
+                model_row.addWidget(self.fault_model_combo)
+                self.fault_model_note = QLabel("")
+                self.fault_model_note.setStyleSheet("color: #555;")
+                model_row.addWidget(self.fault_model_note, 1)
+                inputs_layout.addLayout(model_row)
         #: The netlist the fault list and constraints boxes currently belong to.
         self._inputs_netlist = ""
         self._discovered_for = ""
@@ -972,6 +1005,8 @@ class MainWindow(QMainWindow):
         self._discovery_relay.done.connect(self._apply_discovery)
         self.netlist_picker.checked.connect(self._on_netlist_checked)
         self.outdir_picker.checked.connect(self._remember_outdir)
+        self.faults_picker.checked.connect(
+            lambda *_: self._update_fault_model_note())
         #: The run folder last opened, its ATPG modes and the one shown.
         self._run_folder = ""
         self._run_modes: List[str] = []
@@ -1278,6 +1313,19 @@ class MainWindow(QMainWindow):
         self.compare_panel.signal_inspect_requested.connect(
             self._show_signal_in_visualizer)
         self.agent_panel.set_tessent_provider(self.visualizer_panel.agent_target)
+        self.agent_panel.set_tessent_targets_provider(self.tessent_sessions)
+        self.agent_panel.baseline_evidence_collected.connect(
+            self._on_baseline_evidence)
+        self.compare_panel.set_tessent_status_provider(self._tessent_state_for)
+        self.compare_panel.set_memory_check(
+            lambda paths: self.confirm_memory(
+                [machine.estimate_analysis(f, n) for f, n in paths]))
+        self.compare_panel.open_tessent_requested.connect(
+            self.open_compare_sessions)
+        self._staged_launch: Optional[dict] = None
+        self._staged_timer = QTimer(self)
+        self._staged_timer.setInterval(self.STAGGER_POLL_MS)
+        self._staged_timer.timeout.connect(self._poll_staged_launch)
         self.agent_panel.open_visualizer_requested.connect(
             lambda: self.tabs.setCurrentWidget(vis_scroll))
         self.visualizer_panel.status_message.connect(
@@ -1348,10 +1396,23 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.summary_mode_exec)
         bar.addWidget(self.summary_mode_full)
         bar.addStretch(1)
-        self.open_browser_btn = QPushButton("Open Report in Browser")
+        self.open_browser_btn = QToolButton()
+        self.open_browser_btn.setText("Open Report in Browser")
         self.open_browser_btn.setToolTip(
-            "Render the full-fidelity HTML report in your web browser")
-        self.open_browser_btn.clicked.connect(self.on_open_report_in_browser)
+            "Open the report shown above in your web browser; use \u25be to "
+            "pick the full technical report or the executive summary")
+        self.open_browser_btn.setPopupMode(QToolButton.MenuButtonPopup)
+        self.open_browser_btn.clicked.connect(
+            lambda: self.on_open_report_in_browser())
+        browser_menu = QMenu(self.open_browser_btn)
+        self.browser_full_action = browser_menu.addAction(
+            "Full technical report")
+        self.browser_full_action.triggered.connect(
+            lambda: self.on_open_report_in_browser("full"))
+        self.browser_exec_action = browser_menu.addAction("Executive summary")
+        self.browser_exec_action.triggered.connect(
+            lambda: self.on_open_report_in_browser("exec"))
+        self.open_browser_btn.setMenu(browser_menu)
         self.open_browser_btn.setEnabled(False)
         bar.addWidget(self.open_browser_btn)
         layout.addLayout(bar)
@@ -1467,10 +1528,7 @@ class MainWindow(QMainWindow):
     def on_export_executive_html(self) -> None:
         if not self._report:
             return
-        summary = getattr(self._report, "executive", None)
-        if summary is None:
-            from ..analysis.executive import build_final
-            summary = build_final(self._report)
+        summary = self._executive_for_export()
         path, _ = QFileDialog.getSaveFileName(
             self, "Save executive summary",
             self._default_path("atpg_executive_summary.html"), "HTML (*.html)")
@@ -1694,6 +1752,10 @@ class MainWindow(QMainWindow):
         self.check_updates_action = self._action(
             "Check for Updates…", lambda *_: self.check_for_updates(True),
             menu=help_menu)
+        self._action("Machine Check…", self.show_machine_dialog,
+                     menu=help_menu)
+        self._action("Reopen on a Heavier Machine…", self.open_reopen_dialog,
+                     menu=help_menu)
 
     def _build_view_menu(self) -> None:
         """Tabs, theme, text size and window-sizing actions.
@@ -1794,6 +1856,11 @@ class MainWindow(QMainWindow):
                     and not self._ensure_autosave_dir(self.netlist_picker.path())):
                 return
             self._save_settings()
+            if not self.confirm_memory(
+                    [machine.estimate_analysis(p.inputs.faults_path,
+                                               p.inputs.netlist_path)
+                     for p in self._queued]):
+                return
             self._start_multi_analysis(list(self._queued))
             return
 
@@ -1839,7 +1906,11 @@ class MainWindow(QMainWindow):
             "outdir": self.outdir_picker.path()})
         self._refresh_recent_menus()
         self._save_settings()
-        inputs = AnalysisInputs(netlist, faults, constraints)
+        if not self.confirm_memory(
+                [machine.estimate_analysis(faults, netlist)]):
+            return
+        inputs = AnalysisInputs(netlist, faults, constraints,
+                                fault_model=self.fault_model_choice())
         self._start_analysis(inputs)
 
     # ------------------------------------------------------------------
@@ -1995,6 +2066,23 @@ class MainWindow(QMainWindow):
         self._settings.last_output_dir = path
         self._settings.save()
 
+    def fault_model_choice(self) -> str:
+        return str(self.fault_model_combo.currentData() or "auto")
+
+    def _update_fault_model_note(self) -> None:
+        """Say which model Auto-detect would pick for the current fault list."""
+        path = self.faults_picker.path()
+        if self.fault_model_choice() != "auto" or not os.path.isfile(path):
+            self.fault_model_note.setText("")
+            return
+        try:
+            info = detect_fault_model(peek_header(path), path)
+        except OSError:
+            self.fault_model_note.setText("")
+            return
+        self.fault_model_note.setText(f"Detected: {info.describe()}")
+        self.fault_model_note.setToolTip(info.evidence)
+
     def _adopt_outdir(self, directory: str) -> None:
         """Fill an empty Output dir with the folder the user just saved into."""
         if directory and not self.outdir_picker.path() and os.path.isdir(directory):
@@ -2074,7 +2162,9 @@ class MainWindow(QMainWindow):
         base = _design_name(netlist) or f"partition_{len(self._queued) + 1}"
         name = self._unique_partition_name(base)
         self._queued.append(
-            PartitionInputs(name, AnalysisInputs(netlist, faults, constraints)))
+            PartitionInputs(name, AnalysisInputs(
+                netlist, faults, constraints,
+                fault_model=self.fault_model_choice())))
         self.partition_list.addItem(
             f"{name}  —  {os.path.basename(netlist)} / {os.path.basename(faults)}")
         self.statusBar().showMessage(
@@ -2306,6 +2396,10 @@ class MainWindow(QMainWindow):
         self._set_running(False)
         if not self.isActiveWindow():
             QApplication.alert(self)
+        if message == OUT_OF_MEMORY:
+            self.notify("The analysis ran out of memory.", "error",
+                        action="Heavier machine…",
+                        callback=self.open_reopen_dialog, msec=20000)
         self._error(f"Analysis failed:\n{message}")
         self.statusBar().showMessage("Analysis failed.")
 
@@ -2655,7 +2749,7 @@ class MainWindow(QMainWindow):
 
     def _show_signal_in_visualizer(self, obj: str) -> None:
         """Display *obj* in the running viewer, via the live control channel."""
-        if not self.visualizer_panel.show_signal(obj):
+        if not self.visualizer_panel.show_signal(obj, key=self._active_slot()):
             # The panel holds the reason; surface it where the user is looking.
             self._switch_to_tab("Tessent Visualizer")
             self.statusBar().showMessage(
@@ -2836,7 +2930,7 @@ class MainWindow(QMainWindow):
 
     def _on_dashboard_link(self, href: str) -> None:
         if href == "browser":
-            self.on_open_report_in_browser()
+            self.on_open_report_in_browser("full")
             return
         if href.startswith("cat:"):
             self._show_category(href[4:])
@@ -2882,17 +2976,31 @@ class MainWindow(QMainWindow):
             return os.path.join(outdir, name)
         return name
 
-    def on_open_report_in_browser(self) -> None:
-        html = self._ensure_full_report_html()
-        if html is None:
-            return
-        outdir = self.outdir_picker.path()
-        try:
-            if outdir and os.path.isdir(outdir):
-                serve_dir = outdir
-            else:
-                serve_dir = tempfile.mkdtemp(prefix="atpg_report_")
-            path = os.path.join(serve_dir, "atpg_coverage_report.html")
+    #: File written for each report kind opened in the browser.
+    BROWSER_FILES = {"full": "atpg_coverage_report.html",
+                     "exec": "atpg_executive_summary.html"}
+
+    def _executive_for_export(self):
+        summary = getattr(self._report, "executive", None)
+        if summary is None:
+            from ..analysis.executive import build_final
+            summary = build_final(self._report)
+        return summary
+
+    def _write_browser_report(self, which: str, serve_dir: str
+                              ) -> Optional[str]:
+        """Write the *which* report into *serve_dir*; its path, or None."""
+        path = os.path.join(serve_dir, self.BROWSER_FILES[which])
+        if which == "exec":
+            if self._report is None:
+                return None
+            html = build_executive_html(
+                self._executive_for_export(),
+                design_name=self._design_label() or None, links=False)
+        else:
+            html = self._ensure_full_report_html()
+            if html is None:
+                return None
             # Write the per-category fault files alongside the HTML first, so
             # the links the report emits actually resolve for the reader.
             if self._report is not None:
@@ -2902,12 +3010,30 @@ class MainWindow(QMainWindow):
                         html = self._build_report_html(self._report, dumps)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Category dumps not written: %s", exc)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(html)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(html)
+        return path
+
+    def on_open_report_in_browser(self, which: Optional[str] = None) -> None:
+        """Open a report in the browser; default = the one the Summary shows."""
+        if which not in self.BROWSER_FILES:
+            which = "full" if self.summary_mode == "full" else "exec"
+        outdir = self.outdir_picker.path()
+        try:
+            if outdir and os.path.isdir(outdir):
+                serve_dir = outdir
+            else:
+                serve_dir = tempfile.mkdtemp(prefix="atpg_report_")
+            path = self._write_browser_report(which, serve_dir)
         except OSError as exc:
             self._error(f"Could not write the HTML report:\n{exc}")
             return
+        if path is None:
+            return
+        self._publish_in_browser(serve_dir, path)
 
+    def _publish_in_browser(self, serve_dir: str, path: str) -> None:
+        name = os.path.basename(path)
         # Publish the report over HTTP so the link can be shared with others.
         try:
             port = self._ensure_report_server(serve_dir)
@@ -2917,7 +3043,7 @@ class MainWindow(QMainWindow):
 
         if port is not None:
             host = socket.getfqdn()
-            share_url = f"http://{host}:{port}/atpg_coverage_report.html"
+            share_url = f"http://{host}:{port}/{name}"
         else:
             # Fall back to a local-only file URL if the server failed to start.
             share_url = QUrl.fromLocalFile(path).toString()
@@ -3425,6 +3551,17 @@ class MainWindow(QMainWindow):
             self.notify(text, "warn", action="Open agent settings",
                         callback=self._open_agent_settings, msec=10000)
             return
+        if self.agent_panel.should_suggest_visualizer():
+            choice = self.agent_panel.ask_open_visualizer()
+            if choice == "cancel":
+                return
+            if choice == "open":
+                self.agent_panel.open_visualizer_requested.emit()
+                self.compare_panel.show_message(
+                    "Launch run B's design in the Tessent Visualizer tab; once "
+                    "it has loaded, come back and press “Ask Agent Smith” "
+                    "again.")
+                return
         if report_b is not self._report:
             self._reset_partitions()
             self._clear_undo()
@@ -3566,6 +3703,90 @@ class MainWindow(QMainWindow):
         if not self.isActiveWindow():
             QApplication.alert(self)
 
+    # ------------------------------------------------------------------
+    # Machine check
+    # ------------------------------------------------------------------
+    def _poll_machine(self, info: Optional[machine.MachineInfo] = None) -> None:
+        """Refresh the Machine chip; warn once when memory runs out."""
+        info = info or machine.probe()
+        verdict = machine.assess(info)
+        self.machine_chip.setText(machine_check.chip_text(info))
+        self.machine_chip.setToolTip(machine_check.chip_tip(info, verdict))
+        theme.set_css(self.machine_chip, "" if verdict.ok else
+                      f"color: {theme.color('warn')};")
+        alarm = machine.watchdog_alarm(info)
+        if alarm is None:
+            self._mem_alarmed = False
+        elif not self._mem_alarmed:
+            self._mem_alarmed = True
+            self.notify(alarm + " Running work may fail; consider reopening "
+                        "on a heavier machine.", "warn",
+                        action="Heavier machine…",
+                        callback=self.open_reopen_dialog, msec=20000,
+                        status=False)
+
+    def _host_skipped(self, host: str) -> bool:
+        return host in (self._settings.machine_warning_skipped_hosts or [])
+
+    def _set_host_skipped(self, host: str, skipped: bool) -> None:
+        hosts = [h for h in (self._settings.machine_warning_skipped_hosts
+                             or []) if h != host]
+        if skipped:
+            hosts.append(host)
+        self._settings.machine_warning_skipped_hosts = hosts
+        self._save_settings()
+
+    def show_machine_dialog(self) -> None:
+        info = machine.probe()
+        dialog = machine_check.MachineDialog(
+            self, self._host_skipped(info.host), self.open_reopen_dialog)
+        dialog.exec()
+        self._set_host_skipped(dialog.info.host, dialog.skip_check.isChecked())
+
+    def check_machine_at_startup(self, info: Optional[machine.MachineInfo]
+                                 = None) -> Optional[str]:
+        """Once after start-up: warn on a low-memory host."""
+        if not machine.enabled():
+            return None
+        info = info or machine.probe()
+        text = machine_check.startup_notice(
+            info, machine.assess(info),
+            self._settings.machine_warning_skipped_hosts)
+        if text:
+            self.notify(text, "warn", action="Details",
+                        callback=self.show_machine_dialog, msec=15000)
+        return text
+
+    def confirm_memory(self, estimates: List[machine.Estimate],
+                       keep_all: bool = True,
+                       info: Optional[machine.MachineInfo] = None) -> bool:
+        """True to go ahead; asks first when the work may not fit."""
+        if not machine.enabled():
+            return True
+        info = info or machine.probe()
+        fit = machine.check_fit(machine.combine(estimates, keep_all), info)
+        if fit.fits:
+            return True
+        choice = self._ask_memory(fit.message)
+        if choice == "reopen":
+            self.open_reopen_dialog()
+        return choice == "continue"
+
+    def _ask_memory(self, message: str) -> str:
+        """"continue", "reopen" or "cancel"."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Not enough memory?")
+        box.setText(message)
+        go = box.addButton("Continue anyway", QMessageBox.AcceptRole)
+        heavy = box.addButton("Reopen on a heavier machine…",
+                              QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        return ("continue" if clicked is go
+                else "reopen" if clicked is heavy else "cancel")
+
     def _on_agent_idle(self, minutes: int) -> None:
         """The agent has been silent for a while: say so, never stop it."""
         self.notify(
@@ -3601,6 +3822,15 @@ class MainWindow(QMainWindow):
                                  "Summary", lambda: self._switch_to_tab("Summary"))
         self.agent_chip = _chip("", self._on_agent_chip)
         self.vis_chip = _chip("", lambda: self._switch_to_tab("Tessent Visualizer"))
+        self.machine_chip = _chip("", self.show_machine_dialog)
+        self.machine_chip.setVisible(machine.enabled())
+        self._mem_alarmed = False
+        self._machine_timer = QTimer(self)
+        self._machine_timer.setInterval(self.MACHINE_POLL_MS)
+        self._machine_timer.timeout.connect(self._poll_machine)
+        if machine.enabled():
+            self._machine_timer.start()
+            self._poll_machine()
         self.theme_btn = _chip("Switch between the Light and Dark theme "
                                "(Ctrl+K, Ctrl+T)", self.toggle_theme)
         self.update_chip = _chip("A newer version of the app is available "
@@ -3642,13 +3872,28 @@ class MainWindow(QMainWindow):
         self.agent_chip.setToolTip(
             tip + "\n\nClick to open the Agent Smith tab"
             + ("." if ready else " at the first thing to fix."))
-        live = self.visualizer_panel.has_live_session()
-        self.vis_chip.setText("\u25cf Visualizer: live" if live
-                              else "\u25cb Visualizer: not open")
-        self.vis_chip.setToolTip(
-            "A Tessent Visualizer session is running; right-click a signal to "
-            "show it there." if live else
-            "No Tessent Visualizer session \u2014 click to launch one.")
+        live = self.visualizer_panel.live_count()
+        starting = self.visualizer_panel.starting_count()
+        if live:
+            text = ("\u25cf Visualizer: live" if live == 1
+                    else f"\u25cf Visualizers: {live} live")
+            if starting:
+                text += f" (+{starting} opening)"
+            tip = (f"Connected to {live} open Tessent Visualizer "
+                   + ("session" if live == 1 else "sessions")
+                   + "; the agent can run commands in it"
+                   + ("." if live == 1 else " (one per run).")
+                   + " Right-click a signal to show it there.")
+        elif starting:
+            text = "\u25cc Visualizer: opening\u2026"
+            tip = ("Tessent is starting or still loading the design. Wait "
+                   "for this to turn green before the agent uses it.")
+        else:
+            text = "\u25cb Visualizer: not open"
+            tip = "No Tessent Visualizer session \u2014 click to launch one."
+        self.vis_chip.setText(text)
+        self.vis_chip.setToolTip(tip)
+        self.compare_panel.refresh_tessent()
         theme.set_css(self.vis_chip,
                       f"color: {theme.color('ok')};" if live else "")
         theme.set_css(self.agent_chip,
@@ -4116,6 +4361,200 @@ class MainWindow(QMainWindow):
     # Reopen inside Cth.ai (free models without the per-call setup)
     # ------------------------------------------------------------------
     REOPEN_POLL_MS = 1000
+    MACHINE_POLL_MS = 5000
+    STAGGER_POLL_MS = 3000
+
+    # ------------------------------------------------------------------
+    # Tessent sessions per compared run
+    # ------------------------------------------------------------------
+    def _active_run_keys(self) -> set:
+        sources = dict(getattr(self._report, "sources", None) or {})
+        return run_keys("", sources.get("faults") or "")
+
+    def _active_slot(self) -> str:
+        """The session of the run open in the main tabs, else the shown one."""
+        keys = self._active_run_keys()
+        vp = self.visualizer_panel
+        return (vp.slot_for_run(keys) if keys else None) or vp.selected_slot()
+
+    def tessent_sessions(self) -> dict:
+        """Every open session, which one is the active run's, and A/B."""
+        vp = self.visualizer_panel
+        targets = vp.agent_targets()
+        keys = self._active_run_keys()
+        active = (vp.slot_for_run(keys, live_only=False) if keys else None)
+        if active not in targets:
+            active = MAIN_SLOT if MAIN_SLOT in targets else next(iter(targets), "")
+        aliases = {}
+        if self.compare_panel.comparison() is not None:
+            for tag in ("a", "b"):
+                slot = vp.slot_for_run(self.compare_panel.run_keys(tag),
+                                       live_only=False)
+                if slot in targets:
+                    aliases[tag] = slot
+        return {"targets": targets, "active": active, "aliases": aliases}
+
+    def _tessent_state_for(self, keys: set) -> str:
+        slot = self.visualizer_panel.slot_for_run(keys, live_only=False)
+        return self.visualizer_panel.slot_state(slot) if slot else ""
+
+    def _main_side(self) -> str:
+        """The side whose session is the main one: the analysed run, else A."""
+        for tag in ("a", "b"):
+            if self.compare_panel.run_info(tag)["source"] == "current":
+                return tag
+        return "a"
+
+    def _slot_for_side(self, tag: str) -> str:
+        vp = self.visualizer_panel
+        existing = vp.slot_for_run(self.compare_panel.run_keys(tag),
+                                   live_only=False)
+        if existing:
+            return existing
+        if tag == self._main_side() and not vp.slot_state(MAIN_SLOT):
+            return MAIN_SLOT
+        if not vp.slot_state(MAIN_SLOT) and not vp.slot_run_keys(MAIN_SLOT):
+            return MAIN_SLOT
+        return OTHER_SLOT
+
+    def open_compare_sessions(self, tags: List[str]) -> None:
+        """Open Tessent Visualizer for compared run(s) *tags* ("a", "b")."""
+        tags = [t for t in tags if t in ("a", "b")]
+        if not tags:
+            return
+        stagger = False
+        if len(tags) == 2:
+            choice = self._ask_launch_both()
+            if choice == "cancel":
+                return
+            stagger = choice == "stagger"
+            # The main session first: the analysed run, else A.
+            tags.sort(key=lambda t: t != self._main_side())
+        first = tags[0]
+        slot = self._slot_for_side(first)
+        if not self._launch_side(first, slot):
+            return
+        if len(tags) == 1:
+            return
+        second = tags[1]
+        other = OTHER_SLOT if slot == MAIN_SLOT else MAIN_SLOT
+        if stagger:
+            self._staged_launch = {"tag": second, "slot": other,
+                                   "after": slot}
+            self._staged_timer.start()
+            self.notify(f"Run {second.upper()}'s Tessent session starts once "
+                        f"run {first.upper()}'s has loaded.", "info",
+                        msec=10000)
+        else:
+            self._launch_side(second, other)
+
+    def _launch_side(self, tag: str, slot: str) -> bool:
+        info = self.compare_panel.run_info(tag)
+        label = f"Run {tag.upper()} — {info['label'] or tag.upper()}"
+        vp = self.visualizer_panel
+        vp.prepare_slot(slot, label, info["run_dir"], info["faults"],
+                        info["netlist"])
+        if vp.on_launch():
+            self.compare_panel.refresh_tessent()
+            return True
+        self._switch_to_tab("Tessent Visualizer")
+        self.notify(f"Could not open Tessent for run {tag.upper()} yet: "
+                    + vp.status_label.text(), "warn", msec=15000)
+        return False
+
+    def _poll_staged_launch(self) -> None:
+        staged = self._staged_launch
+        if staged is None:
+            self._staged_timer.stop()
+            return
+        state = self.visualizer_panel.slot_state(staged["after"])
+        if state == "starting":
+            return
+        self._staged_timer.stop()
+        self._staged_launch = None
+        self._launch_side(staged["tag"], staged["slot"])
+
+    def _ask_launch_both(self) -> str:
+        """"together", "stagger" or "cancel"."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Open Tessent for both runs")
+        box.setText("Open a Tessent Visualizer session for run A and for "
+                    "run B?")
+        box.setInformativeText(
+            "Loading two designs at the same time doubles the memory and load "
+            "on this machine. One after another starts the second session "
+            "once the first has loaded (recommended).")
+        stagger = box.addButton("One after another", QMessageBox.AcceptRole)
+        together = box.addButton("Both now", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(stagger)
+        box.exec()
+        clicked = box.clickedButton()
+        return ("stagger" if clicked is stagger
+                else "together" if clicked is together else "cancel")
+
+    def _on_baseline_evidence(self, data: dict) -> None:
+        """Run A's measurement: kept with the comparison, never in B's plan."""
+        report = self._report
+        if report is None:
+            return
+        current = dict(getattr(report, "investigation", None) or {})
+        current["compare_tool_evidence"] = dict(data)
+        report.investigation = current
+        self.notify("Tessent measured run A (baseline); kept with the "
+                    "comparison.", "ok", status=False)
+
+    # ------------------------------------------------------------------
+    # Reopen on a heavier machine
+    # ------------------------------------------------------------------
+    def _work_estimate(self) -> machine.Estimate:
+        """Memory the open work needs: the analysed run(s) and the compared."""
+        paths = []
+        reports = [p.get("report") for p in self._partitions] or [self._report]
+        reports += [r for r in self.compare_panel.reports()
+                    if r is not None and all(r is not x for x in reports)]
+        for rep in reports:
+            sources = dict(getattr(rep, "sources", None) or {})
+            if sources.get("faults"):
+                paths.append((sources["faults"], sources.get("netlist", "")))
+        if not paths and self.faults_picker.path():
+            paths.append((self.faults_picker.path(),
+                          self.netlist_picker.path()))
+        return machine.combine([machine.estimate_analysis(f, n)
+                                for f, n in paths])
+
+    def _snapshot_parents(self) -> List[str]:
+        runs = []
+        for rep in [self._report, *self.compare_panel.reports()]:
+            sources = dict(getattr(rep, "sources", None) or {})
+            runs += [sources.get("faults") or "", sources.get("netlist") or ""]
+        runs += [self.faults_picker.path(), self.netlist_picker.path()]
+        return relocate.snapshot_parents([p for p in runs if p], _REPO_ROOT)
+
+    def open_reopen_dialog(self) -> None:
+        """Ask where to reopen, then hand the work over to that machine."""
+        if ((self._thread is not None and self._thread.isRunning())
+                or self.agent_panel.is_busy()
+                or getattr(self, "_reopen_state", None) is not None):
+            QMessageBox.information(
+                self, "Reopen on a heavier machine",
+                "Wait for the running analysis or agent turn to finish (or "
+                "stop it) first, so nothing is lost.")
+            return
+        from .reopen_dialog import ReopenDialog
+        dialog = ReopenDialog(self, machine.probe(), self._work_estimate(),
+                              self._snapshot_parents(),
+                              self._settings.reopen_target)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        target = dialog.target()
+        if target["method"] == "ssh" and not target["host"]:
+            self._error("Enter the host to reopen on.")
+            return
+        self._settings.reopen_target = dict(target)
+        self._save_settings()
+        self._start_handoff("heavy", target)
 
     def on_reopen_in_cthai(self) -> None:
         if ((self._thread is not None and self._thread.isRunning())
@@ -4161,9 +4600,11 @@ class MainWindow(QMainWindow):
             self._start_reopen()
         return True
 
-    def _start_handoff(self, reason: str) -> None:
+    def _start_handoff(self, reason: str,
+                       target: Optional[dict] = None) -> None:
         """Open a new window on the saved work; this one closes once it has
-        loaded. *reason* is "cthai" (inside the Cth.ai setup) or "update"."""
+        loaded. *reason* is "cthai" (inside the Cth.ai setup), "update", or
+        "heavy" (on another machine, *target* from the reopen dialog)."""
         text = _HANDOFF_TEXT[reason]
         if self._report is not None:
             self._report.investigation = (
@@ -4172,18 +4613,49 @@ class MainWindow(QMainWindow):
         self._save_settings()
         # The GitHub token is never written into the snapshot; it travels to
         # the new process in memory (and into the store when remembered).
+        # Another machine cannot inherit memory: there it is a 0600 file.
         token = self.agent_panel.handoff_token()
         manifest = None
+        job = None
         try:
-            ward = (updater.handoff_dir() if reason == "update"
-                    else cth_models.ward_dir())
+            if reason == "heavy":
+                ward = Path((target or {}).get("folder") or "")
+                if not str(ward):
+                    raise ValueError("no folder was chosen for the saved work")
+            else:
+                ward = (updater.handoff_dir() if reason == "update"
+                        else cth_models.ward_dir())
             manifest = reopen.write_snapshot(
                 ward, self._partitions, self._active_idx, self._report,
                 self._base_report,
                 self.tabs.tabText(self.tabs.currentIndex()).replace("&&", "&"),
                 visualizer=self.visualizer_panel.export_live_session(),
-                reason=reason)
-            if reason == "update":
+                reason=reason, compare=self.compare_panel.export_state(),
+                vis_forms=self.visualizer_panel.export_launch_forms(),
+                token=token if reason == "heavy" else "")
+            cwd = None
+            if reason == "heavy":
+                folder = manifest.parent
+                extra = {"COPILOT_HOME": os.environ.get("COPILOT_HOME", "")}
+                if token:
+                    extra[credentials.HANDOFF_FILE_ENV] = str(
+                        folder / reopen.TOKEN_FILE)
+                script = relocate.write_reopen_script(
+                    str(folder), str(manifest), sys.executable, _REPO_ROOT,
+                    environ=extra)
+                if target.get("method") == "ssh":
+                    argv = relocate.ssh_argv(target.get("host", ""), script)
+                    log_path = folder / "ssh.out"
+                else:
+                    argv = relocate.netbatch_argv(
+                        script, int(target.get("memory_gb") or 64),
+                        int(target.get("cores") or 1))
+                    log_path = folder / relocate.REOPEN_JOB_FILE
+                    job = {"file": str(log_path), "id": "", "seen": False,
+                           "status": None, "last": 0.0, "busy": False}
+                env = dict(os.environ)
+                credentials.handoff_env(env, "")
+            elif reason == "update":
                 argv, env = updater.restart_command(
                     str(manifest), sys.executable, _REPO_ROOT)
                 cwd = _REPO_ROOT
@@ -4191,15 +4663,16 @@ class MainWindow(QMainWindow):
                 argv = cth_models.reopen_argv(
                     str(manifest), sys.executable, _REPO_ROOT,
                     os.environ.get("COPILOT_HOME", ""))
-                env, cwd = dict(os.environ), None
-            credentials.handoff_env(env, token)
-            log_path = ward / "reopen.log"
+                env = dict(os.environ)
+            if reason != "heavy":
+                credentials.handoff_env(env, token)
+                log_path = ward / "reopen.log"
             with open(log_path, "wb") as log:
                 proc = subprocess.Popen(
                     argv, stdin=subprocess.DEVNULL, stdout=log,
                     stderr=subprocess.STDOUT, start_new_session=True,
                     env=env, cwd=cwd)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, LaunchInputError) as exc:
             if manifest is not None:
                 reopen.discard(manifest)
             self._error(f"{text['start_failed']}:\n{exc}")
@@ -4215,7 +4688,7 @@ class MainWindow(QMainWindow):
         self._reopen_state = {"proc": proc, "manifest": manifest,
                               "log": log_path, "dialog": dialog,
                               "timer": timer, "start": time.monotonic(),
-                              "text": text}
+                              "text": text, "job": job}
         dialog.canceled.connect(self._cancel_reopen)
         timer.timeout.connect(self._poll_reopen)
         timer.start()
@@ -4244,8 +4717,51 @@ class MainWindow(QMainWindow):
         if st is None:
             return
         self._stop_reopen_proc(st["proc"])
+        job = st.get("job") or {}
+        if job.get("id"):
+            try:
+                subprocess.Popen(job_remove_argv(job["id"]),
+                                 stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+            except (OSError, LaunchInputError):
+                logger.warning("Could not remove Netbatch job %s", job["id"])
         reopen.discard(st["manifest"])
         self.statusBar().showMessage(st["text"]["cancelled"])
+
+    def _poll_reopen_job(self, st: dict, rc: Optional[int]) -> Optional[str]:
+        """Track the queued Netbatch job; a failure message, or None."""
+        job = st["job"]
+        if not job["id"]:
+            job["id"] = read_job_id(job["file"])
+        if not job["id"]:
+            if rc is not None:
+                return ("Netbatch did not accept the job:\n"
+                        + reopen.log_tail(Path(job["file"])))
+            return None
+        found = job["status"]
+        if found is not None:
+            job["seen"] = True
+        elif job["seen"]:
+            return (f"Netbatch job {job['id']} ended before the new window "
+                    "opened.")
+        now = time.monotonic()
+        if not job["busy"] and now - job["last"] >= 30.0:
+            job["busy"], job["last"] = True, now
+
+            def _query(job_id: str = job["id"]) -> None:
+                try:
+                    out = subprocess.run(job_status_argv(job_id),
+                                         capture_output=True, text=True,
+                                         timeout=60).stdout
+                    job["status"] = parse_job_status(out, job_id)
+                except (OSError, subprocess.TimeoutExpired, LaunchInputError):
+                    pass
+                job["busy"] = False
+
+            threading.Thread(target=_query, daemon=True).start()
+        return None
 
     def _poll_reopen(self) -> None:
         st = getattr(self, "_reopen_state", None)
@@ -4261,8 +4777,24 @@ class MainWindow(QMainWindow):
         rc = st["proc"].poll()
         waited = time.monotonic() - st["start"]
         started = reopen.is_started(manifest)
-        if failed is None and rc is None and (started
-                                              or waited < reopen.TIMEOUT_S):
+        if st.get("job") is not None and failed is None and not started:
+            why = self._poll_reopen_job(st, rc)
+            if why is None:
+                job = st["job"]
+                status, detail = job["status"] or ("submitted", "")
+                st["dialog"].setLabelText(
+                    (f"Netbatch job {job['id']}: {status}"
+                     + (f" ({detail})" if detail else "")
+                     if job["id"] else "Submitting to Netbatch…")
+                    + f" — {int(waited // 60)} min\nThe new window opens "
+                    "once the job starts; this one closes when it has "
+                    "loaded your work. Cancel removes the job.")
+                return
+            failed = why
+        # A Netbatch submission exits once queued; the job runs the window.
+        running = rc is None or st.get("job") is not None
+        if failed is None and running and (started
+                                           or waited < reopen.TIMEOUT_S):
             st["dialog"].setLabelText(
                 (f"The new window is open and loading your work… "
                  f"{int(waited)}s\nLarge reports can take a few minutes."
@@ -4307,6 +4839,15 @@ class MainWindow(QMainWindow):
             self.notify(f"Updated to version {__version__}.", "ok",
                         action="What's new", callback=self.show_update_dialog,
                         msec=10000)
+        elif snap.get("reason") == "heavy":
+            info = machine.probe()
+            text = (f"Reopened on {info.host} ({machine.gb(info.limit)} of "
+                    "memory).")
+            if snap.get("visualizer"):
+                text += (" Tessent sessions from the previous machine stay "
+                         "open there but cannot be reached from here; "
+                         "relaunch them from the Tessent Visualizer tab.")
+            self.notify(text, "ok", msec=15000)
         elif cth_models.find_wrapper():
             self.notify("Reopened inside Cth.ai — free models now answer "
                         "without the extra setup delay.", "ok", msec=8000)
@@ -4330,8 +4871,14 @@ class MainWindow(QMainWindow):
                 self._base_report = parts[0]["base_report"]
                 self._apply_report(parts[0]["report"])
             self._after_new_report()
+        if snap.get("vis_forms"):
+            self.visualizer_panel.restore_launch_forms(snap["vis_forms"])
+        if snap.get("compare"):
+            self.compare_panel.restore_state(snap["compare"])
+            reopen.note("restored the run comparison")
         vis = snap.get("visualizer")
-        if vis:
+        # A session listens only to the machine that launched it.
+        if vis and snap.get("reason") != "heavy":
             attached = self.visualizer_panel.attach_live_session(vis)
             reopen.note("re-attached to the running Tessent session"
                         if attached else
@@ -4365,4 +4912,5 @@ def run(restore: Optional[str] = None) -> int:
     else:
         QTimer.singleShot(1500, window.suggest_cthai)
     QTimer.singleShot(800, window.auto_check_sign_in)
+    QTimer.singleShot(2500, window.check_machine_at_startup)
     return app.exec()

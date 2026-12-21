@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QRadioButton,
@@ -422,6 +423,8 @@ class ComparePanel(QWidget):
     #: (comparison, A report, B report, B source)
     explain_requested = Signal(object, object, object, str)
     signal_inspect_requested = Signal(str)
+    #: Open Tessent Visualizer for these sides ("a", "b"), in this order.
+    open_tessent_requested = Signal(list)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -433,6 +436,9 @@ class ComparePanel(QWidget):
         self._thread: Optional[QThread] = None
         self._worker: Optional[_CompareWorker] = None
         self._move_rows: List[run_compare.FaultMove] = []
+        self._tessent_status: Callable[[set], str] = lambda _keys: ""
+        self._memory_check: Callable[[List[Tuple[str, str]]], bool] = (
+            lambda _paths: True)
         self._build()
 
     # -- layout --------------------------------------------------------------
@@ -460,6 +466,7 @@ class ComparePanel(QWidget):
         outer.addLayout(sides)
         for side in (self.side_a, self.side_b):
             side.changed.connect(self._on_inputs_changed)
+        outer.addWidget(self._build_tessent_box())
         self.hint_label = QLabel("")
         self.hint_label.setWordWrap(True)
         self.hint_label.setStyleSheet("color: #0b5394;")
@@ -532,6 +539,87 @@ class ComparePanel(QWidget):
         self.results.addTab(self.hotspots_table, "Hotspots")
         outer.addWidget(self.results, 1)
         self._show_empty()
+
+    def _build_tessent_box(self) -> QWidget:
+        box = QGroupBox("Tessent Visualizer for each run (optional)")
+        box.setToolTip(
+            "A Tessent session per run lets you look at both, and lets Agent "
+            "Smith run the same command in both to see where coverage was "
+            "lost or gained.")
+        row = QHBoxLayout(box)
+        self.tessent_labels: Dict[str, QLabel] = {}
+        self.tessent_btns: Dict[str, QPushButton] = {}
+        for tag in ("a", "b"):
+            label = QLabel("")
+            btn = QPushButton(f"Open for run {tag.upper()}")
+            btn.clicked.connect(lambda _c=False, t=tag:
+                                self.open_tessent_requested.emit([t]))
+            self.tessent_labels[tag] = label
+            self.tessent_btns[tag] = btn
+            row.addWidget(label, 1)
+            row.addWidget(btn)
+        self.tessent_both_btn = QPushButton("Open both…")
+        self.tessent_both_btn.clicked.connect(
+            lambda: self.open_tessent_requested.emit(["a", "b"]))
+        row.addWidget(self.tessent_both_btn)
+        self.refresh_tessent()
+        return box
+
+    def set_tessent_status_provider(self, provider: Callable[[set], str]
+                                    ) -> None:
+        """*provider(run keys)* -> "live", "starting" or ""."""
+        self._tessent_status = provider
+        self.refresh_tessent()
+
+    def set_memory_check(self, check: Callable[[List[Tuple[str, str]]], bool]
+                         ) -> None:
+        """*check([(faults, netlist), ...])* -> go ahead?"""
+        self._memory_check = check
+
+    def run_info(self, tag: str) -> Dict[str, str]:
+        """Label, fault list, netlist and run folder of side *tag*."""
+        side = self.side_a if tag == "a" else self.side_b
+        spec = side.spec()
+        report = self._reports.get(tag)
+        if report is None and spec["source"] == SOURCE_CURRENT:
+            report = self._current()[1]
+        sources = dict(getattr(report, "sources", None) or {})
+        faults = sources.get("faults") or (
+            spec["faults"] if spec["source"] == SOURCE_FILES else "")
+        netlist = sources.get("netlist") or (
+            spec["netlist"] if spec["source"] == SOURCE_FILES else "")
+        vis = getattr(report, "visualizer_config", None) or {}
+        run_dir = str(vis.get("run_dir", "") or "") if isinstance(vis, dict) else ""
+        return {"label": side.resolved_label(), "faults": faults or "",
+                "netlist": netlist or "", "run_dir": run_dir,
+                "source": spec["source"]}
+
+    def run_keys(self, tag: str) -> set:
+        from .visualizer_panel import run_keys
+        info = self.run_info(tag)
+        return run_keys(info["run_dir"], info["faults"])
+
+    def refresh_tessent(self) -> None:
+        """Offer a session for each run that has none."""
+        states = {}
+        for tag in ("a", "b"):
+            keys = self.run_keys(tag)
+            state = self._tessent_status(keys) if keys else ""
+            states[tag] = state
+            label = self.tessent_labels[tag]
+            btn = self.tessent_btns[tag]
+            if not keys:
+                label.setText(f"Run {tag.upper()}: set its files (or compare "
+                              "first) to open Tessent")
+            elif state == "live":
+                label.setText(f"Run {tag.upper()}: ● Tessent open")
+            elif state:
+                label.setText(f"Run {tag.upper()}: Tessent {state}…")
+            else:
+                label.setText(f"Run {tag.upper()}: ○ no Tessent session")
+            btn.setEnabled(bool(keys) and not state)
+        self.tessent_both_btn.setEnabled(
+            all(self.tessent_btns[t].isEnabled() for t in ("a", "b")))
 
     def _table(self, headers: List[str]) -> QTableWidget:
         t = QTableWidget(0, len(headers))
@@ -721,6 +809,37 @@ class ComparePanel(QWidget):
                 side.blockSignals(False)
         self.auto_rename_check.setChecked(bool(data.get("auto_renames", True)))
 
+    def export_state(self) -> Optional[Dict[str, Any]]:
+        """The inputs and loaded reports, to carry into a reopened window."""
+        if self._reports["a"] is None and self._reports["b"] is None:
+            return None
+        settings = self.export_settings()
+        settings["renames"] = [[r.from_prefix, r.to_prefix, r.enabled]
+                               for r in self.renames()]
+        settings["loaded_specs"] = dict(self._loaded_specs)
+        return {"settings": settings, "reports": dict(self._reports)}
+
+    def restore_state(self, state: Optional[Dict[str, Any]],
+                      compare_now: bool = True) -> bool:
+        """Put back :meth:`export_state`; re-compare the loaded reports."""
+        if not state:
+            return False
+        settings = dict(state.get("settings") or {})
+        self.import_settings(settings)
+        reports = dict(state.get("reports") or {})
+        self._reports = {"a": reports.get("a"), "b": reports.get("b")}
+        self._loaded_specs = dict(settings.get("loaded_specs") or {})
+        renames = [PrefixRename(str(src), str(dst), enabled=bool(on))
+                   for src, dst, on in settings.get("renames") or []]
+        self.refresh_tessent()
+        if (compare_now and self._reports["a"] is not None
+                and self._reports["b"] is not None):
+            specs = self._specs()
+            self._start(specs, dict(self._reports),
+                        renames if renames else
+                        (None if self.auto_rename_check.isChecked() else []))
+        return True
+
     # -- actions ---------------------------------------------------------------
     def swap_sides(self) -> None:
         a, b = self.side_a.spec(), self.side_b.spec()
@@ -733,6 +852,7 @@ class ComparePanel(QWidget):
 
     def _on_inputs_changed(self, *_args) -> None:
         self._update_hint()
+        self.refresh_tessent()
         self.config_changed.emit()
 
     def _toggle_renames(self, shown: bool) -> None:
@@ -823,7 +943,12 @@ class ComparePanel(QWidget):
             return False
         specs = self._specs()
         renames = None if self.auto_rename_check.isChecked() else []
-        self._start(specs, self._preloaded(specs), renames)
+        preloaded = self._preloaded(specs)
+        fresh = [(s["faults"], s["netlist"]) for t, s in specs.items()
+                 if t not in preloaded and s["source"] == SOURCE_FILES]
+        if fresh and not self._memory_check(fresh):
+            return False
+        self._start(specs, preloaded, renames)
         return True
 
     def on_apply_renames(self) -> bool:
@@ -884,11 +1009,18 @@ class ComparePanel(QWidget):
         self._reports = {"a": result["a"], "b": result["b"]}
         self._loaded_specs = dict(getattr(self, "_pending_specs", {}) or {})
         self.show_comparison(result["comparison"])
+        self.refresh_tessent()
         c = result["comparison"].counts
         msg = (f"Compared: {c['worse']:,} fault(s) became loss, "
                f"{c['better']:,} recovered, {c['reclassified']:,} changed "
                "category.")
-        self._set_state(msg)
+        comp = result["comparison"]
+        if getattr(comp, "model_mismatch", False):
+            self._set_state(next((w for w in comp.warnings
+                                  if "different fault models" in w),
+                                 comp.headlines[0]), error=True)
+        else:
+            self._set_state(msg)
         self.status_message.emit(msg)
 
     def _on_failed(self, msg: str) -> None:
@@ -927,9 +1059,28 @@ class ComparePanel(QWidget):
         comp = self._comparison
         if comp is None:
             return
+        if getattr(comp, "model_mismatch", False) \
+                and not self.confirm_mixed_models():
+            return
         self.explain_requested.emit(comp, self._reports["a"],
                                     self._reports["b"],
                                     self.side_b.spec()["source"])
+
+    def confirm_mixed_models(self) -> bool:
+        """Ask before explaining a stuck-at vs at-speed comparison."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Different fault models")
+        box.setText("Run A and run B use different fault models.")
+        box.setInformativeText(
+            "One is stuck-at and the other transition (at-speed). Their "
+            "faults and coverage are not comparable, so the explanation "
+            "will mostly describe the model difference.\n\nAsk Agent Smith "
+            "anyway?")
+        go = box.addButton("Ask anyway", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        return box.clickedButton() is go
 
     def on_export(self, fmt: str) -> Optional[str]:
         if self._comparison is None:

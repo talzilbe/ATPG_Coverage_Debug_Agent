@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 
 from ..analysis import investigate
 from ..analysis.disposition import DispositionState
+from ..analysis.fault_model import model_of
 from ..analysis.recommend import build_recommendations
 from ..analysis.statistics import (
     DerivedStatistics,
@@ -201,6 +202,8 @@ def report_to_dict(report: AnalysisReport) -> Dict[str, Any]:
                            else None),
         "executive": (report.executive.as_dict()
                       if getattr(report, "executive", None) else None),
+        "fault_model": (report.fault_model.as_dict()
+                        if getattr(report, "fault_model", None) else None),
     }
 
 
@@ -373,6 +376,9 @@ def dict_to_report(data: Dict[str, Any]) -> AnalysisReport:
     report.analysis_config = data.get("analysis_config")
     from ..analysis.netlist_digest import NetlistDigest
     report.netlist_digest = NetlistDigest.from_dict(data.get("netlist_digest"))
+    if data.get("fault_model"):
+        from ..analysis.fault_model import FaultModelInfo
+        report.fault_model = FaultModelInfo.from_dict(data["fault_model"])
 
     stats_payload = data.get("statistics")
     if stats_payload:
@@ -402,7 +408,8 @@ def dict_to_report(data: Dict[str, Any]) -> AnalysisReport:
         report.selected_categories = enrich_categories(
             select_categories(triage_stats), triage_faults)
         report.recommendations = build_recommendations(
-            triage_stats, report.selected_categories)
+            triage_stats, report.selected_categories,
+            fault_model=model_of(report))
 
     dumps_payload = data.get("category_dumps") or []
     if dumps_payload:

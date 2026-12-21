@@ -76,6 +76,15 @@ _VERB_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 #: name for the allow-list, so it can never be confused with one.
 EVAL_VERB = "@atpg_eval"
 
+#: The request that only asks "are you at your prompt?".
+PING_VERB = "@atpg_ping"
+
+#: Seconds a ping waits; the reply comes only once the dofile has finished.
+PING_TIMEOUT = 60.0
+
+#: :meth:`LiveSession.ping` results.
+PING_READY, PING_BUSY, PING_DOWN = "ready", "busy", "down"
+
 #: Request ids travel on the wire and appear in the transcript markers.
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -285,6 +294,10 @@ proc ::atpg_serve {chan} {
         return
     }
     set verb [lindex $parts 1]
+    if {[string equal $verb "@@PINGVERB@@"]} {
+        ::atpg_reply $chan OK ready
+        return
+    }
     if {[string equal $verb "@@EVALVERB@@"]} {
         ::atpg_eval $chan [lindex $parts 2] [lindex $parts 3]
         return
@@ -345,6 +358,7 @@ if {[catch {
             .replace("@@OPTS@@", _tcl_literal(" ".join(allowed_options)))
             .replace("@@EVAL@@", "1" if allow_eval else "0")
             .replace("@@EVALVERB@@", EVAL_VERB)
+            .replace("@@PINGVERB@@", PING_VERB)
             .replace("@@PEERS@@", _tcl_literal(" ".join(peers)))
             .replace("@@ACCEPTCHECK@@", accept_check)
             .replace("@@BIND@@", bind)
@@ -550,6 +564,30 @@ class LiveSession:
                 return True
         except OSError:
             return False
+
+    def ping(self, timeout: float = PING_TIMEOUT) -> str:
+        """PING_READY once the tool answers at its prompt (the dofile, and so
+        the Visualizer open, has finished); PING_BUSY while it is still
+        loading; PING_DOWN when nothing accepts the connection.
+
+        Any reply counts, so listeners older than the ping verb also qualify.
+        """
+        endpoint = self.endpoint
+        if endpoint is None:
+            return PING_DOWN
+        payload = (SEP.join([self.token, PING_VERB, "-"]) + "\n").encode("utf-8")
+        try:
+            conn = socket.create_connection(endpoint, timeout=self.timeout)
+        except OSError:
+            return PING_DOWN
+        try:
+            with conn:
+                conn.settimeout(timeout)
+                conn.sendall(payload)
+                reply = self._read_line(conn)
+        except OSError:
+            return PING_BUSY
+        return PING_READY if reply else PING_BUSY
 
     def send(self, action: InspectAction, obj: str) -> str:
         """Run *action* on *obj* in the live session; return the tool's reply."""

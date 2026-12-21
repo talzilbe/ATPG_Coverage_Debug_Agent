@@ -33,6 +33,8 @@ class AnalysisInputs:
     constraints_path: Optional[str] = None
     #: Optional report_statistics / analyze_fault output (file or directory).
     tool_reports_path: Optional[str] = None
+    #: ``auto`` (or empty) to detect, else ``stuck`` / ``transition``.
+    fault_model: Optional[str] = None
 
 
 class AnalysisCancelled(Exception):
@@ -121,13 +123,21 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
     faults = fault_parse.records
     warnings.extend(fault_parse.warnings)
 
+    from .analysis.fault_model import detect_fault_model, filter_to_model
+    model_info = detect_fault_model(fault_parse.header, faults_path,
+                                    override=inputs.fault_model,
+                                    config=config)
+    faults = filter_to_model(faults, model_info, fault_parse.header)
+    warnings.extend(model_info.warnings)
+
     if preview is not None:
         try:
             from .analysis.executive import build_preliminary
             preview(build_preliminary(
                 faults, config=config, faults_path=faults_path,
                 fault_list_candidates=candidates,
-                design=_design_name(inputs.netlist_path) or ""))
+                design=_design_name(inputs.netlist_path) or "",
+                fault_model=model_info))
         except Exception as exc:  # noqa: BLE001 - a preview never fails a run
             logger.warning("Preliminary summary not built: %s", exc)
 
@@ -184,7 +194,9 @@ def analyze_paths(inputs: AnalysisInputs, progress=None,
                           faults_path=faults_path,
                           fault_list_candidates=candidates,
                           cache=cache,
-                          locate=applied.locate if applied else None)
+                          locate=applied.locate if applied else None,
+                          fault_model=model_info.model)
+    report.fault_model = model_info
     if cache is not None:
         cache.save()
 
@@ -269,11 +281,12 @@ def run_analysis(netlist_path: str, faults_path: str,
                  constraints_path: Optional[str] = None,
                  progress=None, skill_manager=None,
                  config: Optional[AnalysisConfig] = None,
-                 tool_reports_path: Optional[str] = None) -> AnalysisReport:
+                 tool_reports_path: Optional[str] = None,
+                 fault_model: Optional[str] = None) -> AnalysisReport:
     """Convenience wrapper accepting raw path strings."""
     return analyze_paths(
         AnalysisInputs(netlist_path, faults_path, constraints_path,
-                       tool_reports_path),
+                       tool_reports_path, fault_model),
         progress=progress,
         skill_manager=skill_manager,
         config=config,

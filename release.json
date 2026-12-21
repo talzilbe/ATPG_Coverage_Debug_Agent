@@ -1,6 +1,26 @@
 {
-  "version": "0.6.1",
+  "version": "0.8.0",
   "releases": [
+    {
+      "version": "0.8.0",
+      "date": "2026-12-21",
+      "notes": [
+        "Compare Runs can open a Tessent Visualizer session for each run (one after another or both at once). The Tessent Visualizer tab gets a Session selector, and Agent Smith can run a script in run A, run B, or both with one approval.",
+        "Machine check: a status-bar chip and Help > Machine Check show this host's memory; the app warns on small machines, before an analysis or Tessent launch that may not fit, and when memory runs low.",
+        "Reopen on a heavier machine (Netbatch or an ssh host) carries everything loaded - reports, partitions, the comparison, the agent conversation and the Tessent forms - to the new window.",
+        "The Visualizer status chip turns green only once Tessent has loaded the design and the Visualizer is open and answering (it shows 'opening...' before that), stays green while the app is connected, and shows how many sessions are live."
+      ]
+    },
+    {
+      "version": "0.7.0",
+      "date": "2026-12-21",
+      "notes": [
+        "At-speed (transition) runs are supported: the fault model is detected from the fault list, the run's dofiles or the file names (or picked under the fault list), and reports, the Triage tab and Agent Smith name it, use slow-to-rise / slow-to-fall, list the run's at-speed settings and propose at-speed fixes. Stuck-at results are unchanged.",
+        "Open Report in Browser now lets you pick the full technical report or the executive summary (a plain click opens the one shown in the Summary tab).",
+        "Compare Runs: Ask Agent Smith offers to open the Tessent Visualizer first when no session is open, like Run Agent Smith does.",
+        "Compare Runs flags a stuck-at vs at-speed comparison as not comparable and asks before the agent explains it."
+      ]
+    },
     {
       "version": "0.6.1",
       "date": "2026-12-10",

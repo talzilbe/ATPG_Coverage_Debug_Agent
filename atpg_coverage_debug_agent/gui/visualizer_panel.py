@@ -14,6 +14,7 @@ import html
 import logging
 import os
 import shutil
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
@@ -43,8 +44,10 @@ from ..launcher.visualizer import (
 from ..launcher.profiles import (
     KIND_DIR, PHASE_PLACEHOLDER, import_profile_file, user_profile_dir,
 )
-from ..launcher.live_session import TOKEN_FILE
+from ..launcher.live_session import (
+    PING_DOWN, PING_READY, TOKEN_FILE, LiveSession as _LiveSession)
 from ..analysis.input_discovery import find_run_modes
+from .. import machine
 from . import theme
 
 logger = logging.getLogger(__name__)
@@ -72,6 +75,51 @@ MAX_LOG_CHARS = 400_000
 
 #: Shown in the saved-configuration combo when the form matches no saved entry.
 _UNSAVED_LABEL = "(current form — not saved)"
+
+#: The session of the run analysed here (or, comparing, loaded first).
+MAIN_SLOT = "main"
+#: The session of the other run of a comparison.
+OTHER_SLOT = "other"
+
+#: Per-session state; the panel's attributes of these names follow the
+#: session being shown (or polled).
+_SLOT_DEFAULTS: Dict[str, Any] = {
+    "_session": None, "_session_ready": False, "_bundle": None,
+    "_launch_form": None, "_alive_misses": 0, "_job_id": "", "_job_file": "",
+    "_job_seen": False, "_job_since": 0.0, "_job_last_query": 0.0,
+    "_job_busy": False, "_log_path": "", "_log_offset": 0, "_script_dir": "",
+    "_extra_commands": [], "_dofile_edited": False,
+    "_ping": None, "_ping_down": 0,
+}
+
+
+def run_keys(run_dir: str = "", faults: str = "") -> set:
+    """Paths that identify one ATPG run, for matching sessions to runs."""
+    from ..analysis.fault_model import find_mode_dir
+    keys = set()
+    if run_dir:
+        keys.add(os.path.realpath(run_dir))
+    if faults:
+        keys.add(os.path.realpath(faults))
+        mode = find_mode_dir(faults)
+        if mode:
+            keys.add(os.path.realpath(mode))
+    return keys
+
+
+class _Slot:
+    """One Tessent session the panel tracks, and its launch form."""
+
+    def __init__(self, key: str, label: str) -> None:
+        self.key = key
+        self.label = label
+        self.run_keys: set = set()
+        self.form: Optional[Dict[str, Any]] = None
+        self.edited_text = ""
+        self.session_text = ""
+        self.cancel_visible = False
+        self.state = {k: (list(v) if isinstance(v, list) else v)
+                      for k, v in _SLOT_DEFAULTS.items()}
 
 
 class _PathRow(QWidget):
@@ -117,6 +165,10 @@ class VisualizerPanel(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self._slots: Dict[str, _Slot] = {MAIN_SLOT: _Slot(MAIN_SLOT,
+                                                          "Current run")}
+        self._selected = MAIN_SLOT
+        self._cur = self._slots[MAIN_SLOT]
         self._profiles: List[ToolProfile] = []
         self._path_rows: Dict[str, _PathRow] = {}
         self._presets: Dict[str, Dict[str, Any]] = {}
@@ -146,10 +198,10 @@ class VisualizerPanel(QWidget):
         self._log_timer.timeout.connect(self._poll_log)
         self._session_timer = QTimer(self)
         self._session_timer.setInterval(SESSION_POLL_MS)
-        self._session_timer.timeout.connect(self._poll_session)
+        self._session_timer.timeout.connect(self._tick_sessions)
         self._alive_timer = QTimer(self)
         self._alive_timer.setInterval(ALIVE_POLL_MS)
-        self._alive_timer.timeout.connect(self._check_alive)
+        self._alive_timer.timeout.connect(self._tick_alive)
         self._alive_misses = 0
         self._job_id = ""
         self._job_file = ""
@@ -159,7 +211,7 @@ class VisualizerPanel(QWidget):
         self._job_busy = False
         self._job_timer = QTimer(self)
         self._job_timer.setInterval(JOB_POLL_MS)
-        self._job_timer.timeout.connect(self._poll_job)
+        self._job_timer.timeout.connect(self._tick_jobs)
         self._build()
         self.reload_profiles()
 
@@ -176,6 +228,19 @@ class VisualizerPanel(QWidget):
             "click 'Edit Tessent commands'.")
         intro.setWordWrap(True)
         outer.addWidget(intro)
+
+        self.slot_row = QWidget()
+        slot_layout = QHBoxLayout(self.slot_row)
+        slot_layout.setContentsMargins(0, 0, 0, 0)
+        slot_layout.addWidget(QLabel("<b>Session:</b>"))
+        self.slot_combo = QComboBox()
+        self.slot_combo.setToolTip(
+            "Comparing two runs, each run can have its own Tessent session. "
+            "Pick which one this tab shows and launches.")
+        self.slot_combo.currentIndexChanged.connect(self._on_slot_picked)
+        slot_layout.addWidget(self.slot_combo, 1)
+        self.slot_row.setVisible(False)
+        outer.addWidget(self.slot_row)
 
         # Readiness and Launch first, so neither needs scrolling to find;
         # the form that feeds them follows.
@@ -824,7 +889,23 @@ class VisualizerPanel(QWidget):
             run_dir=self.run_dir_row.path(),
             phase=self.current_phase(),
             options=self.current_options(),
+            fault_model=self.run_fault_model(
+                self.run_dir_row.path(), paths.get("faults", "")),
         )
+
+    def run_fault_model(self, run_dir: str, faults: str = "") -> str:
+        """``transition`` when the run is at-speed, else ``""``."""
+        key = (run_dir, faults)
+        cache = self.__dict__.setdefault("_model_cache", {})
+        if key not in cache:
+            from ..analysis.fault_model import (TRANSITION, model_from_path,
+                                                read_run_evidence)
+            model = ""
+            if run_dir and os.path.isdir(run_dir):
+                model = read_run_evidence(run_dir).get("model", "")
+            model = model or model_from_path(faults or run_dir)
+            cache[key] = model if model == TRANSITION else ""
+        return cache[key]
 
     # -- the run directory ------------------------------------------------
     def current_phase(self) -> str:
@@ -1109,45 +1190,57 @@ class VisualizerPanel(QWidget):
     # ------------------------------------------------------------------
     # Launching
     # ------------------------------------------------------------------
-    def on_launch(self) -> None:
+    def on_launch(self) -> bool:
         profile = self.current_profile()
         if profile is None:
             self._set_status("No launch profile is selected.", True)
-            return
+            return False
         if profile.is_template:
             self._set_status("Cannot launch: " + self._template_message(profile),
                              True)
-            return
+            return False
         inputs = self.current_inputs()
         missing = missing_inputs(profile, inputs)
         if missing:
             self._set_status("Still needed: " + ", ".join(missing), True)
-            return
+            return False
         if find_terminal(profile.terminal_preference) is None:
             self._set_status(
                 "No supported terminal emulator was found. Use 'Copy commands' "
                 "and run the chain by hand.", True)
-            return
+            return False
         blockers = [c for c in self.refresh_health()
                     if not c.ok and c.blocking and c.label != "Terminal emulator"]
         if blockers:
             self._set_status(
                 "Cannot launch yet — see 'Ready to launch?': "
                 + "; ".join(f"{c.label}: {c.detail}" for c in blockers), True)
-            return
+            return False
         if self.has_pending_job():
             choice = self._ask_pending_job()
             if choice == "abort":
-                return
+                return False
             if choice == "cancel":
                 self.cancel_job()
+        if not inputs.heavy and machine.enabled():
+            others = sum(1 for k in self._slots
+                         if k != self._selected and self.has_live_session(k))
+            alarm = machine.visualizer_alarm(machine.probe(), others)
+            if alarm:
+                choice = self._ask_memory_launch(
+                    alarm, profile.heavy_enabled)
+                if choice == "cancel":
+                    return False
+                if choice == "heavy":
+                    self.heavy_check.setChecked(True)
+                    inputs = self.current_inputs()
 
         override = self.commands_view.toPlainText() if self._dofile_edited else None
         try:
             bundle = write_launch_bundle(profile, inputs, dofile_text=override)
         except (LaunchInputError, ProfileError, OSError) as exc:
             self._set_status(f"Cannot launch: {exc}", True)
-            return
+            return False
 
         ok, pid = QProcess.startDetached(bundle.argv[0], bundle.argv[1:])
         if not ok:
@@ -1156,7 +1249,10 @@ class VisualizerPanel(QWidget):
                 f"The scripts are in {bundle.directory} and can be run by hand.",
                 True)
             self._enable_script_folder(bundle.directory)
-            return
+            return False
+
+        self._cur.run_keys |= run_keys(inputs.run_dir,
+                                       inputs.paths.get("faults", ""))
 
         self._enable_script_folder(bundle.directory)
         self._start_log_tail(bundle.log_path)
@@ -1177,12 +1273,232 @@ class VisualizerPanel(QWidget):
         self._set_status(message, bool(bundle.warnings))
         self.status_message.emit("Tessent Visualizer launching…")
         self.launched.emit()
+        return True
+
+    def _ask_memory_launch(self, message: str, heavy_ok: bool) -> str:
+        """"launch", "heavy" or "cancel" when memory is short here."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Low memory for Tessent")
+        box.setText(message)
+        go = box.addButton("Launch anyway", QMessageBox.AcceptRole)
+        heavy = (box.addButton("Use heavy mode (Netbatch)",
+                               QMessageBox.ActionRole) if heavy_ok else None)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is go:
+            return "launch"
+        if heavy is not None and clicked is heavy:
+            return "heavy"
+        return "cancel"
+
+    # ------------------------------------------------------------------
+    # Sessions (one per compared run)
+    # ------------------------------------------------------------------
+    def slot_keys(self) -> List[str]:
+        return list(self._slots)
+
+    def selected_slot(self) -> str:
+        return self._selected
+
+    def slot_label(self, key: str) -> str:
+        slot = self._slots.get(key)
+        return slot.label if slot is not None else ""
+
+    def set_slot_label(self, key: str, label: str) -> None:
+        slot = self._slots.get(key)
+        if slot is not None and label:
+            slot.label = label
+            self._refresh_slot_combo()
+
+    def ensure_slot(self, key: str, label: str = "") -> _Slot:
+        """The session slot *key*; a new one starts from the main form."""
+        slot = self._slots.get(key)
+        if slot is None:
+            slot = _Slot(key, label or "Compared run")
+            main = self._slots[MAIN_SLOT]
+            base = (self._form_config() if self._selected == MAIN_SLOT
+                    else dict(main.form or {}))
+            # Same project and licence; the run's own paths are filled later.
+            slot.form = {k: v for k, v in base.items()
+                         if k not in ("paths", "run_dir", "phase")}
+            self._slots[key] = slot
+        elif label:
+            slot.label = label
+        self._refresh_slot_combo()
+        return slot
+
+    def _refresh_slot_combo(self) -> None:
+        self.slot_combo.blockSignals(True)
+        self.slot_combo.clear()
+        for key, slot in self._slots.items():
+            live = slot.state["_session_ready"] and slot.state["_session"]
+            self.slot_combo.addItem(
+                slot.label + ("  — live" if live else ""), key)
+        self.slot_combo.setCurrentIndex(
+            max(0, self.slot_combo.findData(self._selected)))
+        self.slot_combo.blockSignals(False)
+        self.slot_row.setVisible(len(self._slots) > 1)
+
+    def _on_slot_picked(self, index: int) -> None:
+        key = self.slot_combo.itemData(index)
+        if key:
+            self.select_slot(str(key))
+
+    def select_slot(self, key: str) -> bool:
+        """Show (and launch into) session *key*."""
+        if key not in self._slots or key == self._selected:
+            return key in self._slots
+        old = self._slots[self._selected]
+        old.form = self._form_config()
+        old.edited_text = (self.commands_view.toPlainText()
+                           if self._dofile_edited else "")
+        self._selected = key
+        self._cur = self._slots[key]
+        slot = self._cur
+        edited, text = self._dofile_edited, slot.edited_text
+        if slot.form:
+            self._apply_form_config(slot.form)
+        if edited and text:
+            self.commands_view.setPlainText(text)
+            self._dofile_edited = True
+        self.session_label.setText(slot.session_text)
+        theme.set_css(self.session_label, "color: #1a7f37;"
+                      if self._session_ready else "color: #777;")
+        self.cancel_job_btn.setVisible(slot.cancel_visible)
+        self.open_dir_btn.setEnabled(bool(self._script_dir))
+        self._reload_log_view()
+        self._refresh_slot_combo()
+        self.refresh_health()
+        return True
+
+    def _main_form(self) -> Dict[str, Any]:
+        if self._selected == MAIN_SLOT:
+            return self._form_config()
+        return dict(self._slots[MAIN_SLOT].form or self._form_config())
+
+    def prepare_slot(self, key: str, label: str, run_dir: str = "",
+                     faults: str = "", netlist: str = "") -> bool:
+        """Select session *key* and fill its form for one run.
+
+        Returns True when every required design file was found.
+        """
+        slot = self.ensure_slot(key, label)
+        self.select_slot(key)
+        slot.run_keys = run_keys(run_dir, faults)
+        folder = run_dir
+        if not folder and faults:
+            from ..analysis.fault_model import find_mode_dir
+            folder = find_mode_dir(faults) or os.path.dirname(faults)
+        if folder:
+            if key != MAIN_SLOT:
+                self.use_analysis_faults.setChecked(False)
+            ok = self.set_run_folder(folder)
+        else:
+            ok = False
+        for name, path in (("faults", faults), ("netlist", netlist)):
+            row = self._path_rows.get(name)
+            if row is not None and path and row.isEnabled() and not row.path():
+                row.set_path(path)
+        slot.form = self._form_config()
+        return ok
+
+    def slot_for_run(self, keys: set, live_only: bool = True) -> Optional[str]:
+        """The session that belongs to the run identified by *keys*."""
+        for key, slot in self._slots.items():
+            if keys and slot.run_keys & keys and (
+                    not live_only or self.has_live_session(key)):
+                return key
+        return None
+
+    def slot_run_keys(self, key: str) -> set:
+        slot = self._slots.get(key)
+        return set(slot.run_keys) if slot is not None else set()
+
+    def live_count(self) -> int:
+        return sum(1 for key in self._slots if self.has_live_session(key))
+
+    def starting_count(self) -> int:
+        return sum(1 for key in self._slots
+                   if self.slot_state(key) == "starting")
+
+    def slot_state(self, key: str) -> str:
+        """"live", "starting" (launched, not up yet) or "" (no session)."""
+        slot = self._slots.get(key)
+        if slot is None or slot.state["_session"] is None:
+            return ""
+        return "live" if slot.state["_session_ready"] else "starting"
+
+    def _tick(self, method: Callable[[], Any], timer: QTimer,
+              wanted: Callable[[_Slot], bool]) -> None:
+        """Run a poller once for every session that needs it."""
+        for slot in list(self._slots.values()):
+            if not wanted(slot):
+                continue
+            self._cur = slot
+            try:
+                method()
+            finally:
+                self._cur = self._slots[self._selected]
+        if any(wanted(s) for s in self._slots.values()):
+            if not timer.isActive():
+                timer.start()
+        else:
+            timer.stop()
+
+    def _tick_sessions(self) -> None:
+        self._tick(self._poll_session, self._session_timer,
+                   lambda s: s.state["_session"] is not None
+                   and not s.state["_session_ready"])
+        self._refresh_slot_combo()
+
+    def _tick_alive(self) -> None:
+        self._tick(self._check_alive, self._alive_timer,
+                   lambda s: s.state["_session"] is not None
+                   and s.state["_session_ready"])
+
+    def _tick_jobs(self) -> None:
+        self._tick(self._poll_job, self._job_timer,
+                   lambda s: bool(s.state["_job_file"])
+                   and not s.state["_session_ready"]
+                   and s.state["_session"] is not None)
+
+    def _is_shown(self) -> bool:
+        return self._cur is self._slots.get(self._selected)
+
+    def _show_cancel_job(self, visible: bool) -> None:
+        self._cur.cancel_visible = visible
+        if self._is_shown():
+            self.cancel_job_btn.setVisible(visible)
+
+    def _reload_log_view(self) -> None:
+        """Show the tail of the selected session's log."""
+        self.log_view.clear()
+        path = self._log_path
+        if not path:
+            return
+        self.log_view.appendPlainText(f"[watching {path}]")
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                fh.seek(0, os.SEEK_END)
+                end = fh.tell()
+                fh.seek(max(0, end - MAX_LOG_CHARS))
+                chunk = fh.read()
+                self._log_offset = fh.tell()
+        except OSError:
+            return
+        if chunk:
+            self.log_view.appendPlainText(chunk.rstrip("\n"))
+        self._log_timer.start()
 
     # ------------------------------------------------------------------
     # The live control channel
     # ------------------------------------------------------------------
     def _begin_session(self, bundle) -> None:
         self._session_ready = False
+        self._ping = None
+        self._ping_down = 0
         self._bundle = bundle
         self._launch_form = self._form_config()
         self._reset_job()
@@ -1208,17 +1524,54 @@ class VisualizerPanel(QWidget):
         endpoint = self._session.endpoint
         if endpoint is None:
             return
+        # The listener is up from the top of the dofile, but the tool answers
+        # only once the design is loaded and the Visualizer has opened.
+        if self._ping is None:
+            self._ping = self._start_ping(self._session)
+            if not self._ping["done"] and self._ping_down == 0:
+                self._set_session_label(
+                    "Tessent is loading the design — waiting for the "
+                    "Visualizer to open…")
+        ping = self._ping
+        if not ping["done"]:
+            return
+        self._ping = None
+        if ping["result"] != PING_READY:
+            self._ping_down = (self._ping_down + 1
+                               if ping["result"] == PING_DOWN else 0)
+            if self._ping_down >= ALIVE_MISSES and not self._job_id:
+                self._session_timer.stop()
+                self._session = None
+                self._set_session_label(
+                    "No live session (the Tessent session is not running)")
+                self.status_message.emit("Tessent Visualizer session closed.")
+            return
         self._session_timer.stop()
         self._session_ready = True
         self._alive_misses = 0
         self._alive_timer.start()
         self._job_timer.stop()
-        self.cancel_job_btn.setVisible(False)
+        self._show_cancel_job(False)
         if getattr(getattr(self, "_bundle", None), "heavy", False):
             self._set_session_label(
                 f"Live session on {endpoint[0]}:{endpoint[1]} (heavy)")
         else:
             self._set_session_label(f"Live session on port {endpoint[1]}")
+        self.status_message.emit("Tessent Visualizer is open and connected.")
+
+    @staticmethod
+    def _start_ping(session: _LiveSession) -> Dict[str, Any]:
+        """Ping off the GUI thread; the dict fills in when it returns."""
+        ping: Dict[str, Any] = {"done": False, "result": PING_DOWN}
+
+        def run() -> None:
+            try:
+                ping["result"] = session.ping()
+            finally:
+                ping["done"] = True
+
+        threading.Thread(target=run, name="atpg-vis-ping", daemon=True).start()
+        return ping
 
     def _check_alive(self) -> bool:
         """Drop the session once its listener stops answering.
@@ -1244,6 +1597,10 @@ class VisualizerPanel(QWidget):
         return False
 
     def _set_session_label(self, text: str) -> None:
+        self._cur.session_text = text
+        if not self._is_shown():
+            self._refresh_slot_combo()
+            return
         self.session_label.setText(text)
         theme.set_css(self.session_label,
                       "color: #1a7f37;" if self._session_ready else "color: #777;")
@@ -1257,7 +1614,7 @@ class VisualizerPanel(QWidget):
         self._job_file = ""
         self._job_seen = False
         self._job_last_query = 0.0
-        self.cancel_job_btn.setVisible(False)
+        self._show_cancel_job(False)
 
     def job_id(self) -> str:
         return self._job_id
@@ -1304,7 +1661,7 @@ class VisualizerPanel(QWidget):
             self._job_id = read_job_id(self._job_file)
             if not self._job_id:
                 return
-            self.cancel_job_btn.setVisible(True)
+            self._show_cancel_job(True)
             self.cancel_job_btn.setEnabled(True)
             self._set_session_label(
                 f"Netbatch job {self._job_id} submitted — waiting for its "
@@ -1352,7 +1709,7 @@ class VisualizerPanel(QWidget):
     def _end_job(self) -> None:
         self._job_timer.stop()
         self._job_id = ""
-        self.cancel_job_btn.setVisible(False)
+        self._show_cancel_job(False)
         if not self._session_ready:
             self._session_timer.stop()
             self._session = None
@@ -1413,13 +1770,32 @@ class VisualizerPanel(QWidget):
             return "keep"
         return "abort"
 
-    def has_live_session(self) -> bool:
-        return self._session is not None and self._session_ready
+    def has_live_session(self, key: Optional[str] = None) -> bool:
+        slot = self._cur if key is None else self._slots.get(key)
+        if slot is None:
+            return False
+        return (slot.state["_session"] is not None
+                and bool(slot.state["_session_ready"]))
 
     def export_live_session(self) -> Optional[Dict[str, Any]]:
-        """Where another window can re-attach to the session (no secrets)."""
-        bundle = getattr(self, "_bundle", None)
-        if self._session is None or bundle is None or not bundle.port_file:
+        """Where another window can re-attach to the sessions (no secrets).
+
+        The main session is the top level; others are under ``"slots"``.
+        """
+        main = self._export_slot(self._slots[MAIN_SLOT])
+        others = [d for d in (self._export_slot(s) for k, s in
+                              self._slots.items() if k != MAIN_SLOT) if d]
+        if main is None and not others:
+            return None
+        data = dict(main or {})
+        if others:
+            data["slots"] = others
+        return data
+
+    def _export_slot(self, slot: _Slot) -> Optional[Dict[str, Any]]:
+        state = slot.state
+        bundle = state["_bundle"]
+        if state["_session"] is None or bundle is None or not bundle.port_file:
             return None
         return {"directory": bundle.directory,
                 "port_file": bundle.port_file,
@@ -1427,11 +1803,45 @@ class VisualizerPanel(QWidget):
                 "heavy": bool(getattr(bundle, "heavy", False)),
                 "agent_eval": bool(getattr(bundle, "agent_eval", False)),
                 "job_file": getattr(bundle, "job_file", "") or "",
-                "launch_form": dict(getattr(self, "_launch_form", None)
-                                    or {})}
+                "launch_form": dict(state["_launch_form"] or {}),
+                "slot": slot.key, "label": slot.label,
+                "run_keys": sorted(slot.run_keys)}
+
+    def export_launch_forms(self) -> Dict[str, Dict[str, Any]]:
+        """Every session's form, to relaunch them elsewhere."""
+        out = {}
+        for key, slot in self._slots.items():
+            form = (self._form_config() if key == self._selected
+                    else dict(slot.form or {}))
+            out[key] = {"label": slot.label, "form": form,
+                        "run_keys": sorted(slot.run_keys)}
+        return out
+
+    def restore_launch_forms(self, forms: Dict[str, Any]) -> None:
+        """Recreate the sessions' forms (not the sessions) from an export."""
+        for key, entry in (forms or {}).items():
+            if not isinstance(entry, dict) or key == MAIN_SLOT:
+                continue
+            slot = self.ensure_slot(str(key), str(entry.get("label", "")))
+            slot.form = dict(entry.get("form") or {})
+            slot.run_keys = set(entry.get("run_keys") or [])
+        main = (forms or {}).get(MAIN_SLOT)
+        if isinstance(main, dict):
+            self._slots[MAIN_SLOT].run_keys = set(main.get("run_keys") or [])
 
     def attach_live_session(self, data: Dict[str, Any]) -> bool:
-        """Take over a session another window launched (see export)."""
+        """Take over the sessions another window launched (see export)."""
+        attached = False
+        if data.get("port_file"):
+            attached = self._attach_slot(
+                str(data.get("slot") or MAIN_SLOT), data)
+        for entry in data.get("slots") or []:
+            if isinstance(entry, dict):
+                attached = self._attach_slot(
+                    str(entry.get("slot") or OTHER_SLOT), entry) or attached
+        return attached
+
+    def _attach_slot(self, key: str, data: Dict[str, Any]) -> bool:
         directory = str(data.get("directory") or "")
         port_file = str(data.get("port_file") or "")
         try:
@@ -1448,31 +1858,53 @@ class VisualizerPanel(QWidget):
             log_path=str(data.get("log_path") or ""), heavy=heavy,
             agent_eval=bool(data.get("agent_eval")),
             job_file=str(data.get("job_file") or "") if heavy else "")
-        self._begin_session(bundle)
-        if data.get("launch_form"):
-            self._launch_form = dict(data["launch_form"])
-        self._enable_script_folder(directory)
-        if bundle.log_path:
-            self._start_log_tail(bundle.log_path)
-        self._set_session_label(
-            "Re-attaching to the session the previous window launched…")
+        slot = self.ensure_slot(key, str(data.get("label") or ""))
+        slot.run_keys |= set(data.get("run_keys") or [])
+        self._cur = slot
+        try:
+            self._begin_session(bundle)
+            if data.get("launch_form"):
+                self._launch_form = dict(data["launch_form"])
+                if key != self._selected:
+                    slot.form = dict(data["launch_form"])
+            self._enable_script_folder(directory)
+            if bundle.log_path:
+                self._start_log_tail(bundle.log_path)
+            self._set_session_label(
+                "Re-attaching to the session the previous window launched…")
+        finally:
+            self._cur = self._slots[self._selected]
         return True
 
-    def agent_target(self) -> Optional[Dict[str, Any]]:
+    def agent_target(self, key: str = MAIN_SLOT) -> Optional[Dict[str, Any]]:
         """What the AI agent may reach: the session, its log and its inputs."""
-        if self._session is None:
+        slot = self._slots.get(key)
+        if slot is None or slot.state["_session"] is None:
             return None
-        bundle = getattr(self, "_bundle", None)
-        form = getattr(self, "_launch_form", None) or {}
+        session = slot.state["_session"]
+        bundle = slot.state["_bundle"]
+        form = slot.state["_launch_form"] or {}
         return {
-            "session": self._session,
-            "live": self._session.port is not None,
+            "session": session,
+            "live": session.port is not None,
             "agent_eval": bool(getattr(bundle, "agent_eval", False)),
             "log_path": getattr(bundle, "log_path", "") or "",
             "profile": form.get("profile", ""),
             "design_inputs": {k: v for k, v in (form.get("paths") or {}).items()
                               if v},
+            "slot": key,
+            "label": slot.label,
+            "run_keys": sorted(slot.run_keys),
         }
+
+    def agent_targets(self) -> Dict[str, Dict[str, Any]]:
+        """Every session the agent may reach, by slot."""
+        out = {}
+        for key in self._slots:
+            target = self.agent_target(key)
+            if target is not None:
+                out[key] = target
+        return out
 
     def signal_actions(self) -> List[InspectAction]:
         """The profile's 'show this object' actions, for building a menu."""
@@ -1487,8 +1919,9 @@ class VisualizerPanel(QWidget):
             return []
 
     def show_signal(self, obj: str, action: Optional[InspectAction] = None,
-                    ) -> bool:
-        """Display *obj* in the running viewer.  Returns True on success."""
+                    key: Optional[str] = None) -> bool:
+        """Display *obj* in a running viewer (session *key*, default the
+        one shown).  Returns True on success."""
         actions = self.signal_actions()
         if action is None:
             if not actions:
@@ -1497,14 +1930,16 @@ class VisualizerPanel(QWidget):
                     "viewer (commands.signal_inspect is empty).", True)
                 return False
             action = actions[0]
-        if self._session is None:
+        slot = self._slots.get(key) if key else self._cur
+        session = slot.state["_session"] if slot is not None else None
+        if session is None:
             self._set_status(
                 f"No live session. Launch the viewer first, then '{obj}' can "
                 f"be shown in it. The command would be: "
                 f"{action.rendered(obj)}", True)
             return False
         try:
-            reply = self._session.send(action, obj)
+            reply = session.send(action, obj)
         except LiveSessionError as exc:
             self._set_status(f"Could not show {obj}: {exc}", True)
             return False
@@ -1520,6 +1955,8 @@ class VisualizerPanel(QWidget):
 
     def _enable_script_folder(self, directory: str) -> None:
         self._script_dir = directory
+        if not self._is_shown():
+            return
         self.open_dir_btn.setEnabled(True)
         self.open_dir_btn.setToolTip(f"Generated scripts are in {directory}")
 
@@ -1529,6 +1966,8 @@ class VisualizerPanel(QWidget):
     def _start_log_tail(self, path: str) -> None:
         self._log_path = path
         self._log_offset = 0
+        if not self._is_shown():
+            return
         self.log_view.clear()
         self.log_view.appendPlainText(f"[watching {path}]")
         self._log_timer.start()
@@ -1559,6 +1998,8 @@ class VisualizerPanel(QWidget):
     # Status and settings
     # ------------------------------------------------------------------
     def _set_status(self, text: str, warning: bool = False) -> None:
+        if text and len(self._slots) > 1:
+            text = f"[{self._cur.label}] {text}"
         self.status_label.setText(text)
         theme.set_css(self.status_label, "color: #a05000;" if warning else "")
         if text:
@@ -1787,7 +2228,7 @@ class VisualizerPanel(QWidget):
         Both live in the same blob so the existing per-user settings file
         carries them with no extra wiring; the panel itself does no file IO.
         """
-        payload = self._form_config()
+        payload = self._main_form()
         payload["presets"] = {name: dict(cfg)
                               for name, cfg in self._presets.items()}
         payload["preset_files"] = dict(self._preset_files)
@@ -1811,3 +2252,17 @@ class VisualizerPanel(QWidget):
         # The form was just restored from the last session, so the remembered
         # configuration is only marked as selected, never re-applied over it.
         self._refresh_preset_combo(select=str(cfg.get("last_preset", "")))
+
+
+def _slot_property(name: str) -> property:
+    def get(self: VisualizerPanel) -> Any:
+        return self._cur.state[name]
+
+    def put(self: VisualizerPanel, value: Any) -> None:
+        self._cur.state[name] = value
+
+    return property(get, put)
+
+
+for _name in _SLOT_DEFAULTS:
+    setattr(VisualizerPanel, _name, _slot_property(_name))

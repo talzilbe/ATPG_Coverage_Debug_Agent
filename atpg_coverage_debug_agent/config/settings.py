@@ -82,6 +82,10 @@ class AppSettings:
     update_skipped_version: str = ""
     #: The newest version the update notice was already shown for.
     update_notified_version: str = ""
+    #: Hosts the user asked not to be warned about (low memory).
+    machine_warning_skipped_hosts: List[str] = field(default_factory=list)
+    #: Last "Reopen on a heavier machine" choices (method, class, host, ...).
+    reopen_target: Dict[str, Any] = field(default_factory=dict)
 
     def remember_inputs(self, entry: Dict[str, str], limit: int = 8) -> None:
         """Put *entry* at the front of :attr:`recent_inputs`, without duplicates."""

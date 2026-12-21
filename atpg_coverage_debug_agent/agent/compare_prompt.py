@@ -210,4 +210,13 @@ def comparison_lines(comp: Any, agentic: bool = False) -> List[str]:
             "subclass, path). Every other tool answers about run B. Check "
             "the largest causes with compare_runs view=moves and a few "
             "samples with view=fault before concluding.")
+        lines.append(
+            "Tessent: when `tessent_session_status` lists a session for each "
+            "run, settle 'unexplained' moves in the tool itself: "
+            "`tessent_run_both` runs one script in both runs (e.g. "
+            "report_statistics, or analyze_fault on a fault whose path is "
+            "the same in A and B); `tessent_run` with run='A' or run='B' "
+            "targets one run; `tessent_collect_evidence` with run='A' "
+            "samples A's own fault list. Quote both transcripts and say "
+            "which run each came from.")
     return lines

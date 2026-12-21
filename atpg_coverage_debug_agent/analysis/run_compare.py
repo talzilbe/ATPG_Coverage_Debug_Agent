@@ -203,8 +203,14 @@ class Comparison:
     fix_outcomes: List[Any] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     headlines: List[str] = field(default_factory=list)
+    #: Analysed fault model per side, ``{"a": "stuck", "b": "transition"}``.
+    fault_models: Dict[str, str] = field(default_factory=dict)
     #: Every path either run quoted, for the agent's path guardrail.
     known_paths: Set[str] = field(default_factory=set, repr=False)
+
+    @property
+    def model_mismatch(self) -> bool:
+        return len(set(self.fault_models.values())) > 1
 
     def as_dict(self, max_moves: Optional[int] = None) -> Dict[str, Any]:
         moves = self.moves if max_moves is None else self.moves[:max_moves]
@@ -222,6 +228,7 @@ class Comparison:
                              for o in self.fix_outcomes],
             "warnings": list(self.warnings),
             "headlines": list(self.headlines),
+            "fault_models": dict(self.fault_models),
             "moves": [m.as_dict() for m in moves],
             "moves_total": len(self.moves),
         }
@@ -869,6 +876,14 @@ def _fill_hotspots(comp: Comparison, a_loss: Dict[Key, Any],
 def _fill_warnings(comp: Comparison, a: RunSide, b: RunSide,
                    a_full: bool, b_full: bool) -> None:
     w = comp.warnings
+    from .fault_model import model_of, model_title
+    comp.fault_models = {"a": model_of(a.report), "b": model_of(b.report)}
+    if comp.model_mismatch:
+        w.append(
+            f"Run A is {model_title(comp.fault_models['a'])} and run B is "
+            f"{model_title(comp.fault_models['b'])}: different fault models. "
+            "Their faults, classes and coverage are not comparable; compare "
+            "runs of the same model.")
     ha, hb = comp.sides["a"]["fault_list"], comp.sides["b"]["fault_list"]
     if ha and hb:
         if ha.get("fault_models") != hb.get("fault_models"):
@@ -1038,6 +1053,10 @@ def _fill_headlines(comp: Comparison) -> None:
         lines.append(f"Main driver of recovered coverage: {r['label']} "
                      f"({r['better']:,} fault(s)).")
     comp.headlines = lines
+    if comp.model_mismatch:
+        comp.headlines.insert(0, "Not comparable: run A and run B use "
+                                 "different fault models (stuck-at vs "
+                                 "at-speed).")
 
 
 def _fill_known_paths(comp: Comparison, ra: Any, rb: Any) -> None:

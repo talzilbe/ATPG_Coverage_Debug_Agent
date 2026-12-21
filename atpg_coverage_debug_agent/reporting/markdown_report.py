@@ -9,7 +9,12 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from ..analysis.census import build_census
 from ..analysis.disposition import PRE_DISPOSITION_WARNING, STATE_UNDETERMINED
+from ..analysis.fault_model import info_of, value_label
 from ..models import AnalysisReport, FaultAnalysisResult
+
+
+def _value_cols(model: str) -> str:
+    return f"{value_label(model, '0')} | {value_label(model, '1')}"
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +216,8 @@ def _census_section(report: AnalysisReport) -> List[str]:
         lines.append("")
         lines.append(f"> {role.scope}")
         lines.append("")
-        lines.append("| Family | Subclass | Count | % of all | sa0 | sa1 |")
+        lines.append("| Family | Subclass | Count | % of all | "
+                     f"{_value_cols(info_of(report).model)} |")
         lines.append("| --- | --- | --- | --- | --- | --- |")
         for family in role.families:
             for entry in family.entries:
@@ -544,7 +550,7 @@ def _blocking_sources(selected: List) -> List[str]:
     return lines
 
 
-def _hotspot_tables(selected: List) -> List[str]:
+def _hotspot_tables(selected: List, model: str = "stuck") -> List[str]:
     """Render the hierarchy hotspots for each selected category."""
     with_clusters = [c for c in selected
                      if getattr(c, "clusters", None)
@@ -563,7 +569,7 @@ def _hotspot_tables(selected: List) -> List[str]:
                      f"{len(report.clusters)} cluster(s) at depth "
                      f"{report.depth} ({report.depth_note})")
         lines.append("")
-        lines.append("| Hierarchy prefix | Faults | % | sa0 | sa1 |")
+        lines.append(f"| Hierarchy prefix | Faults | % | {_value_cols(model)} |")
         lines.append("| --- | --- | --- | --- | --- |")
         for cluster in report.clusters[:5]:
             lines.append(f"| `{cluster.prefix}` | {cluster.count} | "
@@ -645,7 +651,8 @@ def _triage_section(report: AnalysisReport,
             f"{stats.total_faults} fault(s) analysed. The complete census is "
             f"in S2b.")
         lines.append("")
-        lines.append("| Category | Faults | % of all | sa0 | sa1 | Imbalance |")
+        lines.append("| Category | Faults | % of all | "
+                     f"{_value_cols(info_of(report).model)} | Imbalance |")
         lines.append("| --- | --- | --- | --- | --- | --- |")
         for st in loss_stats:
             lines.append(
@@ -680,7 +687,7 @@ def _triage_section(report: AnalysisReport,
                     lines.append(link_line)
         lines.append("")
 
-        lines.extend(_hotspot_tables(selected))
+        lines.extend(_hotspot_tables(selected, info_of(report).model))
         lines.extend(_blocking_sources(selected))
         lines.extend(_structural_profiles(selected))
 
@@ -884,6 +891,11 @@ def render_markdown(report: AnalysisReport,
     lines.append("")
     lines.append(f"- **Total faults analysed:** {s.total_faults}")
     lines.append(f"- **Coverage-loss faults (AU/UO/UC):** {s.coverage_loss_count}")
+    model_info = info_of(report)
+    if model_info.is_transition:
+        lines.append(f"- **Fault model:** {model_info.describe()}")
+        for setting in model_info.settings:
+            lines.append(f"    - at-speed setting: `{setting}`")
     lines.append("")
     lines.append("### Fault class counts (complete — every class present)")
     lines.append("")

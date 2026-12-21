@@ -93,6 +93,10 @@ class ExecutiveSummary:
     agent_focus: List[str] = field(default_factory=list)
     stage_note: str = ""
     population_note: str = ""
+    #: ``transition`` for at-speed runs; ``""`` means stuck-at.
+    fault_model: str = ""
+    #: How the model was decided, for the title line.
+    fault_model_note: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -122,8 +126,8 @@ def _one_sentence(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
-def _meaning(subclass: str) -> str:
-    info = describe_subclass(subclass)
+def _meaning(subclass: str, fault_model: str = "") -> str:
+    info = describe_subclass(subclass, fault_model or None)
     if info is None:
         return "A coverage-loss class this tool has no description for."
     return _one_sentence(info.meaning) or info.title
@@ -138,7 +142,7 @@ def _claim_free(text: str) -> str:
     return sentence
 
 
-def _categories(selected) -> List[ExecCategory]:
+def _categories(selected, fault_model: str = "") -> List[ExecCategory]:
     out: List[ExecCategory] = []
     for cat in (selected or [])[:MAX_CATEGORIES]:
         verdict = getattr(cat, "verdict", None)
@@ -149,7 +153,7 @@ def _categories(selected) -> List[ExecCategory]:
             subclass=cat.subclass_id,
             count=cat.stat.count,
             pct=round(cat.stat.pct, 2),
-            meaning=_meaning(cat.subclass_id),
+            meaning=_meaning(cat.subclass_id, fault_model),
             actionable=str(getattr(verdict, "actionable", "partial")),
             confidence=str(getattr(confidence, "value", confidence) or ""),
             top_block=top.prefix if top is not None else "",
@@ -202,9 +206,16 @@ def _population_note(disposition) -> str:
             "below, as the ATPG flow itself excludes them.")
 
 
+def _model_fields(info) -> Dict[str, str]:
+    """ExecutiveSummary fields for a FaultModelInfo; empty for stuck-at."""
+    if info is None or getattr(info, "model", "stuck") == "stuck":
+        return {}
+    return {"fault_model": info.model, "fault_model_note": info.describe()}
+
+
 def build_preliminary(faults: List[FaultRecord], config=None,
                       faults_path: str = "", fault_list_candidates=None,
-                      design: str = "") -> ExecutiveSummary:
+                      design: str = "", fault_model=None) -> ExecutiveSummary:
     """Digest from the fault list alone, before the netlist is read.
 
     Mirrors the triage steps of :func:`..analysis.summarizer.build_report`
@@ -225,7 +236,9 @@ def build_preliminary(faults: List[FaultRecord], config=None,
     _, triage_stats, triage_faults = triage_population(
         statistics, disposition, faults)
     selected = enrich_categories(select_categories(triage_stats), triage_faults)
-    recommendations = build_recommendations(triage_stats, selected)
+    model = _model_fields(fault_model)
+    recommendations = build_recommendations(
+        triage_stats, selected, fault_model=model.get("fault_model"))
     metrics = statistics.metrics() if hasattr(statistics, "metrics") else {}
 
     total = statistics.total_faults
@@ -238,7 +251,7 @@ def build_preliminary(faults: List[FaultRecord], config=None,
         loss_pct=round(100.0 * loss / total, 2) if total else 0.0,
         test_coverage=metrics.get("test_coverage"),
         fault_coverage=metrics.get("fault_coverage"),
-        categories=_categories(selected),
+        categories=_categories(selected, model.get("fault_model", "")),
         hotspots=_hotspots(selected),
         actions=_actions(recommendations),
         agent_focus=[c.subclass_id for c in selected],
@@ -246,6 +259,7 @@ def build_preliminary(faults: List[FaultRecord], config=None,
                     "being analysed: mapped and actionable counts, blocking "
                     "sources and the final fix order follow."),
         population_note=_population_note(disposition),
+        **model,
     )
 
 
@@ -273,6 +287,8 @@ def build_final(report: Any) -> ExecutiveSummary:
     sources = getattr(report, "sources", None) or {}
     total = summary.total_faults
     loss = summary.coverage_loss_count
+    from .fault_model import info_of
+    model = _model_fields(info_of(report))
     return ExecutiveSummary(
         preliminary=False,
         design=str(sources.get("design") or ""),
@@ -286,7 +302,7 @@ def build_final(report: Any) -> ExecutiveSummary:
         mapped_count=summary.mapped_count,
         unmapped_count=summary.unmapped_count,
         tied_constant_count=summary.tied_constant_count,
-        categories=_categories(selected),
+        categories=_categories(selected, model.get("fault_model", "")),
         hotspots=_hotspots(selected),
         actions=_actions(plan),
         agent_focus=focus,
@@ -294,4 +310,5 @@ def build_final(report: Any) -> ExecutiveSummary:
                     "with the netlist evidence."),
         population_note=_population_note(getattr(report, "disposition",
                                                  None)),
+        **model,
     )

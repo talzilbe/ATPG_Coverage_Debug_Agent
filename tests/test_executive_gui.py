@@ -141,6 +141,50 @@ def test_the_executive_summary_can_be_exported(window, demo_report, tmp_path,
     assert "mode:full" not in html
 
 
+def _capture_browser(window, monkeypatch, tmp_path):
+    opened = []
+    window.outdir_picker.set_path(str(tmp_path))
+    monkeypatch.setattr(window, "_publish_in_browser",
+                        lambda serve_dir, path: opened.append(path))
+    return opened
+
+
+def test_the_browser_menu_offers_both_reports(window, demo_report):
+    _show(window, demo_report)
+    menu = window.open_browser_btn.menu()
+    assert [a.text() for a in menu.actions()] == [
+        "Full technical report", "Executive summary"]
+    assert window.open_browser_btn.isEnabled()
+
+
+@pytest.mark.parametrize("mode, name, marker", [
+    ("exec", "atpg_executive_summary.html", "Recommended first actions"),
+    ("full", "atpg_coverage_report.html", "ATPG Constraint Analysis"),
+])
+def test_a_plain_click_opens_the_report_on_screen(window, demo_report,
+                                                  monkeypatch, tmp_path,
+                                                  mode, name, marker):
+    _show(window, demo_report)
+    window._set_summary_mode(mode)
+    opened = _capture_browser(window, monkeypatch, tmp_path)
+    window.open_browser_btn.click()
+    assert [os.path.basename(p) for p in opened] == [name]
+    assert marker in (tmp_path / name).read_text(encoding="utf-8")
+
+
+def test_the_menu_picks_the_other_report(window, demo_report, monkeypatch,
+                                         tmp_path):
+    _show(window, demo_report)
+    opened = _capture_browser(window, monkeypatch, tmp_path)
+    window.browser_full_action.trigger()
+    window.browser_exec_action.trigger()
+    assert [os.path.basename(p) for p in opened] == [
+        "atpg_coverage_report.html", "atpg_executive_summary.html"]
+    exec_html = (tmp_path / "atpg_executive_summary.html").read_text(
+        encoding="utf-8")
+    assert "mode:full" not in exec_html and "tab:agent" not in exec_html
+
+
 # ---------------------------------------------------------------------------
 # Large fault tables fill in the background
 # ---------------------------------------------------------------------------

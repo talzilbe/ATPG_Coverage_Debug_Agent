@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..analysis.census import build_census
 from ..analysis.disposition import PRE_DISPOSITION_WARNING, STATE_UNDETERMINED
+from ..analysis.fault_model import info_of, value_label
 from ..config.analysis_config import CoverageRole
 from ..models import (
     AnalysisReport,
@@ -301,11 +302,18 @@ def _guess_design_name(report: AnalysisReport) -> str:
 # ---------------------------------------------------------------------------
 # Sections
 # ---------------------------------------------------------------------------
+def _value_heads(model: str) -> str:
+    """``<th>`` cells naming the 0 and 1 fault values under *model*."""
+    return (f"<th>{value_label(model, '0')}</th>"
+            f"<th>{value_label(model, '1')}</th>")
+
+
 def _cover(
     design: str,
     netlist_path: Optional[str],
     faults_path: Optional[str],
     constraints_path: Optional[str],
+    model_info: Any = None,
 ) -> str:
     def _row(label: str, value: str, mono: bool = False) -> str:
         vstyle = (
@@ -323,16 +331,27 @@ def _cover(
     cn = os.path.basename(constraints_path) if constraints_path else "(none)"
     date = datetime.now().strftime("%B %d, %Y")
 
+    subtitle = "Gate-Level Stuck-At Fault Coverage Analysis"
+    run = "EDT stuck-at fault analysis"
+    extra = ""
+    if model_info is not None and model_info.is_transition:
+        subtitle = "Gate-Level Transition (At-Speed) Fault Coverage Analysis"
+        run = "EDT transition (at-speed) fault analysis"
+        extra = _row("Fault model", _esc(model_info.describe()))
+        if model_info.settings:
+            extra += _row("At-speed settings", "<br>".join(
+                _esc(s) for s in model_info.settings), mono=True)
+
     return (
         '<div class="cover" style="text-align:center;">'
         "<h1>DFT/ATPG Coverage Debug Report</h1>"
-        '<p class="sub" style="color:#555;">Gate-Level Stuck-At Fault Coverage '
-        "Analysis</p>"
+        f'<p class="sub" style="color:#555;">{subtitle}</p>'
         f'<p class="sub" style="color:#555;"><code>{_esc(design)}</code></p>'
         '<hr class="divider"/>'
         '<table style="width:auto; margin:0 auto; font-size:10pt; border:none;">'
         + _row("Design", f"<b>{_esc(design)}</b>")
-        + _row("ATPG run", "EDT stuck-at fault analysis")
+        + _row("ATPG run", run)
+        + extra
         + _row("Fault list", _esc(fl), mono=True)
         + _row("Netlist", _esc(nl), mono=True)
         + _row("Constraints", _esc(cn), mono=True)
@@ -721,7 +740,8 @@ def _full_census_html(report: AnalysisReport) -> str:
             f"{_pct(role.count, census.total_faults)})</h4>"
             f'<p class="note">{_esc(role.scope)}</p>'
             "<table><tr><th>Family</th><th>Subclass</th><th>Count</th>"
-            "<th>% of Total</th><th>sa0</th><th>sa1</th></tr>"
+            "<th>% of Total</th>" + _value_heads(info_of(report).model)
+            + "</tr>"
             + rows + "</table>"
         )
 
@@ -1113,7 +1133,7 @@ def _section_triage(report: AnalysisReport,
         parts.append(
             "<h3>4.1 Coverage-loss categories</h3>"
             "<table><tr><th>Category</th><th>Faults</th><th>% of all</th>"
-            "<th>sa0</th><th>sa1</th><th>Imbalance</th>"
+            + _value_heads(info_of(report).model) + "<th>Imbalance</th>"
             "<th>Worth acting on</th><th>Confidence</th></tr>"
             + "".join(rows) + "</table>")
 
@@ -1141,7 +1161,7 @@ def _section_triage(report: AnalysisReport,
         parts.append("<h3>4.2 Selected for investigation</h3><ol>"
                      + "".join(items) + "</ol>")
 
-    parts.append(_triage_hotspots(selected))
+    parts.append(_triage_hotspots(selected, info_of(report).model))
     parts.append(_triage_blocking(selected))
     parts.append(_triage_profiles(selected))
     parts.append(_triage_crosscheck(report))
@@ -1239,7 +1259,7 @@ def _dump_links_html(dump: Any) -> str:
             f"category:</i> " + " &middot; ".join(links) + _esc(tail))
 
 
-def _triage_hotspots(selected: List) -> str:
+def _triage_hotspots(selected: List, model: str = "stuck") -> str:
     """Render where each category's faults concentrate in the hierarchy."""
     with_clusters = [c for c in selected
                      if getattr(c, "clusters", None) and c.clusters.clusters]
@@ -1266,7 +1286,7 @@ def _triage_hotspots(selected: List) -> str:
             f"{_fmt(cr.total_faults)} fault(s) in {len(cr.clusters)} cluster(s) "
             f"at depth {cr.depth} ({_esc(cr.depth_note)})</p>"
             "<table><tr><th>Hierarchy prefix</th><th>Faults</th><th>%</th>"
-            "<th>sa0</th><th>sa1</th></tr>" + "".join(rows) + "</table>")
+            + _value_heads(model) + "</tr>" + "".join(rows) + "</table>")
         top = cr.top
         if top is not None and top.samples:
             samples = "".join(f"<li><code>{_esc(s)}</code></li>"
@@ -1784,6 +1804,7 @@ def build_html_report(
         A full ``<html>`` document string.
     """
     design = design_name or _guess_design_name(report)
+    model_info = info_of(report)
 
     note_html = ""
     if analyst_note and analyst_note.strip():
@@ -1794,7 +1815,8 @@ def build_html_report(
 
     if report.fault_results:
         body = (
-            _cover(design, netlist_path, faults_path, constraints_path)
+            _cover(design, netlist_path, faults_path, constraints_path,
+                   model_info)
             + note_html
             + _section_constraints(report, constraints_path)
             + _section_fault_stats(report)
@@ -1808,7 +1830,8 @@ def build_html_report(
         )
     else:
         body = (
-            _cover(design, netlist_path, faults_path, constraints_path)
+            _cover(design, netlist_path, faults_path, constraints_path,
+                   model_info)
             + note_html
             + _section_fault_stats(report)
             + _callout(

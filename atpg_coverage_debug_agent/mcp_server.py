@@ -513,17 +513,38 @@ def _call_tessent_tool(msg_id: Any, name: str, arguments: Dict[str, Any],
     return _result(msg_id, {"content": [{"type": "text", "text": text}]})
 
 
+def _wants_baseline(run: str, state: Dict[str, Any]) -> bool:
+    """*run* names the comparison's baseline (A), not the open run."""
+    run = (run or "").strip().lower()
+    if not run or run in ("b", "current", "new"):
+        return False
+    comp = (state.get("compare") or {}).get("comparison") or {}
+    names = {"a", "baseline", "other"}
+    if comp.get("a_label"):
+        names.add(str(comp["a_label"]).strip().lower())
+    return run in names
+
+
 def collect_live_evidence(arguments: Dict[str, Any], state: Dict[str, Any],
                           on_tick=None) -> Dict[str, Any]:
     """Build the measurement script, run it through the approval bridge,
     parse the transcript and leave the evidence for the GUI."""
     from .analysis import tool_evidence as te
 
+    run = str(arguments.get("run") or "")
+    baseline = _wants_baseline(run, state)
+    if baseline and not (state.get("compare") or {}).get("faults"):
+        return {"status": "error",
+                "message": "No compared baseline run is loaded, so there is "
+                           "no run A to measure."}
+    faults = (investigate.rehydrate(
+        {"faults": state["compare"]["faults"]})[0] if baseline
+        else state.get("faults") or [])
     subclasses = arguments.get("subclasses") or None
     if isinstance(subclasses, str):
         subclasses = [s.strip() for s in subclasses.split(",") if s.strip()]
     targets = te.collect_targets(
-        state.get("faults") or [], subclasses,
+        faults, subclasses,
         int(arguments.get("samples") or te.DEFAULT_SAMPLES),
         state.get("triage"))
     want_stats = arguments.get("statistics", True) not in (False, "false", 0)
@@ -538,7 +559,8 @@ def collect_live_evidence(arguments: Dict[str, Any], state: Dict[str, Any],
            "statistics only"))
     work_dir = state.get("work_dir") or ""
     data = agent_bridge.call_tool("tessent_run",
-                                  {"script": script, "reason": reason},
+                                  {"script": script, "reason": reason,
+                                   "run": "A" if baseline else run},
                                   work_dir, on_tick=on_tick)
     if data.get("status") != "completed":
         return data
@@ -548,7 +570,8 @@ def collect_live_evidence(arguments: Dict[str, Any], state: Dict[str, Any],
         with open(full, "r", encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     evidence = te.evidence_from_transcript(text)
-    out_path = os.path.join(work_dir, agent_bridge.LIVE_EVIDENCE_FILE)
+    out_path = os.path.join(work_dir, agent_bridge.BASELINE_EVIDENCE_FILE
+                            if baseline else agent_bridge.LIVE_EVIDENCE_FILE)
     previous = None
     if os.path.isfile(out_path):
         try:
@@ -569,6 +592,11 @@ def collect_live_evidence(arguments: Dict[str, Any], state: Dict[str, Any],
                    note=("Measured by the ATPG tool itself. The GUI folds this "
                          "into the report; quote these figures over the "
                          "structural estimates where they differ."))
+    if baseline:
+        summary.update(
+            run="A", note=("Measured in run A's (baseline) session. Kept with "
+                           "the comparison; it does not change run B's "
+                           "report or fix plan."))
     return summary
 
 

@@ -345,6 +345,9 @@ class CommandSpec:
     #: Structured actions used by "open signal in the viewer"; each is a verb
     #: plus options, never a command string (see launcher.live_session).
     signal_inspect: List[Dict[str, Any]] = field(default_factory=list)
+    #: Commands that select a fault model, run just before the fault list is
+    #: read, keyed by model (``transition``); stuck-at needs none.
+    fault_type: Dict[str, List[str]] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CommandSpec":
@@ -354,6 +357,8 @@ class CommandSpec:
             open=str(data.get("open", "")),
             fault_inspect=[str(c) for c in data.get("fault_inspect", [])],
             signal_inspect=[dict(d) for d in data.get("signal_inspect", [])],
+            fault_type={str(k): [str(c) for c in v] for k, v in
+                        dict(data.get("fault_type") or {}).items()},
         )
 
     def as_dict(self) -> Dict[str, Any]:
@@ -363,6 +368,7 @@ class CommandSpec:
             "open": self.open,
             "fault_inspect": list(self.fault_inspect),
             "signal_inspect": [dict(d) for d in self.signal_inspect],
+            "fault_type": {k: list(v) for k, v in self.fault_type.items()},
         }
 
 

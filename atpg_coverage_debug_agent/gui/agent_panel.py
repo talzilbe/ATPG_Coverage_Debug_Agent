@@ -405,6 +405,8 @@ class AgentPanel(QWidget):
     #: Emitted with a ``ToolEvidence`` dict when the agent measured something
     #: in the live Tessent session (tessent_collect_evidence).
     tool_evidence_collected = Signal(dict)
+    #: A measurement of the comparison's baseline run (run A's session).
+    baseline_evidence_collected = Signal(dict)
 
     #: Emitted with a design object path the user right-clicked in the agent's
     #: text and asked to see in the running Tessent Visualizer session.
@@ -2308,6 +2310,14 @@ class AgentPanel(QWidget):
                 and self._can_measure_in_tessent()
                 and self._tessent_refusal(self._tessent_target()) is not None)
 
+    def should_suggest_visualizer(self) -> bool:
+        """True when a run would benefit from a live Tessent session it lacks."""
+        return self._should_suggest_visualizer()
+
+    def ask_open_visualizer(self) -> str:
+        """'open', 'run' or 'cancel' (the same question Run asks)."""
+        return self._ask_open_visualizer()
+
     def should_suggest_cthai(self) -> bool:
         """A free model is selected but the app runs outside Cth.ai."""
         return (not self._skip_cthai_hint
@@ -2627,6 +2637,75 @@ class AgentPanel(QWidget):
         """*provider()* returns the Visualizer tab's agent target, or None."""
         self._tessent_provider = provider
 
+    def set_tessent_targets_provider(self, provider) -> None:
+        """*provider()* returns ``{"targets": {key: target}, "active": key,
+        "aliases": {"a": key, "b": key}}`` for every open session."""
+        self._tessent_targets_provider = provider
+
+    def _tessent_sessions(self) -> dict:
+        provider = getattr(self, "_tessent_targets_provider", None)
+        if provider is None:
+            return {}
+        try:
+            return provider() or {}
+        except Exception:  # noqa: BLE001 - a broken provider means "no session"
+            logger.exception("Tessent targets provider failed")
+            return {}
+
+    def resolve_tessent_run(self, run: str = ""
+                            ) -> Tuple[List[dict], Optional[str]]:
+        """The session(s) *run* names, or ``([], why not)``."""
+        run = (run or "").strip()
+        sessions = self._tessent_sessions()
+        targets = sessions.get("targets") or {}
+        if not targets:
+            if run.lower() == agent_bridge.RUN_BOTH:
+                return [], ("tessent_run_both needs a live session for each "
+                            "compared run; none is open.")
+            target = self._tessent_target()
+            return ([target] if target else []), None
+        key = run.lower()
+        if key == agent_bridge.RUN_BOTH:
+            if len(targets) < 2:
+                return [], ("tessent_run_both needs a session for each "
+                            "compared run, but only one is open. The user "
+                            "can open the other from the Compare Runs tab.")
+            return list(targets.values()), None
+        active = sessions.get("active") or next(iter(targets))
+        aliases = {k.lower(): v for k, v in
+                   (sessions.get("aliases") or {}).items() if v}
+        if key in ("", "current"):
+            slot = active
+        elif key in aliases:
+            slot = aliases[key]
+        elif key == "other":
+            slot = next((k for k in targets if k != active), "")
+        else:
+            slot = next((k for k, t in targets.items()
+                         if str(t.get("label", "")).lower() == key
+                         or k.lower() == key), "")
+        if slot in targets:
+            return [targets[slot]], None
+        names = ", ".join(str(t.get("label") or k) for k, t in targets.items())
+        return [], (f"No Tessent session is open for run '{run}'. Open "
+                    f"sessions: {names or 'none'}.")
+
+    def _run_refusal(self, run: str) -> Tuple[List[dict], Optional[Tuple[str, str]]]:
+        targets, why = self.resolve_tessent_run(run)
+        if why:
+            return [], ("no_session", why)
+        if not targets:
+            return [], self._tessent_refusal(None)
+        for target in targets:
+            refusal = self._tessent_refusal(target)
+            if refusal is not None:
+                label = target.get("label")
+                if label and len(self._tessent_sessions().get("targets")
+                                 or {}) > 1:
+                    refusal = (refusal[0], f"[{label}] {refusal[1]}")
+                return [], refusal
+        return targets, None
+
     def _tessent_target(self) -> Optional[dict]:
         if self._tessent_provider is None:
             return None
@@ -2682,11 +2761,12 @@ class AgentPanel(QWidget):
                 continue
             self._bridge_seen.add(req.id)
             self._mark_activity()
-            target = self._tessent_target()
-            refusal = self._tessent_refusal(target)
             if req.kind == agent_bridge.KIND_STATUS:
-                self._answer_status(bridge, req, target, refusal)
+                target = self._tessent_target()
+                self._answer_status(bridge, req, target,
+                                    self._tessent_refusal(target))
                 continue
+            _targets, refusal = self._run_refusal(req.run)
             if refusal is not None:
                 agent_bridge.respond(bridge, req.id, {
                     "status": refusal[0], "message": refusal[1],
@@ -2709,6 +2789,22 @@ class AgentPanel(QWidget):
                         "Ready. Every tessent_run script is shown to the user "
                         "for approval before it runs."),
         }
+        sessions = self._tessent_sessions()
+        targets = sessions.get("targets") or {}
+        if targets:
+            names = {v: k.upper() for k, v in
+                     (sessions.get("aliases") or {}).items() if v}
+            data["sessions"] = [
+                {"run": names.get(key, key), "label": t.get("label", key),
+                 "live": bool(t.get("live")),
+                 "accepts_agent_commands": self._tessent_refusal(t) is None,
+                 "open_in_main_tabs": key == sessions.get("active"),
+                 "design_inputs": t.get("design_inputs", {})}
+                for key, t in targets.items()]
+            if len(targets) > 1:
+                data["message"] += (" Two runs have sessions: pass run='A' "
+                                    "or run='B' to tessent_run, or use "
+                                    "tessent_run_both.")
         agent_bridge.respond(bridge, req.id, data)
 
     def _show_next_tessent(self, bridge: str = "") -> None:
@@ -2716,8 +2812,18 @@ class AgentPanel(QWidget):
             req = self._bridge_queue.pop(0)
             self._bridge_current = req
             self._bridge_current_dir = bridge or self._bridge_path()
+            where = ""
+            if len(self._tessent_sessions().get("targets") or {}) > 1:
+                if req.run.lower() == agent_bridge.RUN_BOTH:
+                    where = "  —  Runs in: BOTH sessions"
+                else:
+                    found, _why = self.resolve_tessent_run(req.run)
+                    if found:
+                        where = "  —  Runs in: " + str(
+                            found[0].get("label") or req.run)
             self.tessent_reason_label.setText(
-                "Reason: " + (req.reason or "(the agent gave no reason)"))
+                "Reason: " + (req.reason or "(the agent gave no reason)")
+                + where)
             self.tessent_script_edit.setPlainText(req.script)
             self.tessent_approve_btn.setEnabled(True)
             self.tessent_reject_btn.setEnabled(True)
@@ -2754,8 +2860,7 @@ class AgentPanel(QWidget):
             self.status_label.setText("The script is empty — edit it or reject.")
             return
         bridge = getattr(self, "_bridge_current_dir", "") or self._bridge_path()
-        target = self._tessent_target()
-        refusal = self._tessent_refusal(target)
+        targets, refusal = self._run_refusal(req.run)
         if refusal is not None:
             agent_bridge.respond(bridge, req.id, {
                 "status": refusal[0], "message": refusal[1], "script_ran": ""})
@@ -2763,18 +2868,38 @@ class AgentPanel(QWidget):
             self._bridge_current = None
             self._show_next_tessent(bridge)
             return
-        assert target is not None
+        both = req.run.lower() == agent_bridge.RUN_BOTH
         edited = script != req.script.strip()
         self._bridge_running = req.id
         self.tessent_approve_btn.setEnabled(False)
         self.tessent_reject_btn.setEnabled(False)
         self.tessent_queue_label.setText("Running in Tessent…")
+        where = (" in " + " and ".join(str(t.get("label") or "?")
+                                       for t in targets)
+                 if len(self._tessent_sessions().get("targets") or {}) > 1
+                 else "")
         self._append_chat(
-            "Tessent", ("Auto-approved (Allow all) — running:\n" if auto
-                        else "Approved (edited by you) — running:\n" if edited
-                        else "Approved — running:\n") + script)
-        session = target["session"]
-        log_path = target.get("log_path", "")
+            "Tessent", (f"Auto-approved (Allow all) — running{where}:\n" if auto
+                        else f"Approved (edited by you) — running{where}:\n"
+                        if edited else f"Approved — running{where}:\n")
+            + script)
+
+        def _one(target: dict, tag: str) -> dict:
+            out: dict = {}
+            try:
+                res = target["session"].run_script(
+                    script, req.id, target.get("log_path", ""))
+                out.update(status="completed", ok=res.ok, result=res.result,
+                           transcript_complete=res.transcript_complete)
+                out.update(agent_bridge.cap_transcript(
+                    res.transcript,
+                    os.path.join(bridge, f"transcript_{req.id}{tag}.txt")))
+            except LiveSessionError as exc:
+                out.update(status="error", message=str(exc))
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Tessent script failed")
+                out.update(status="error", message=f"unexpected: {exc}")
+            return out
 
         def _work() -> None:
             payload = {"script_ran": script, "edited": edited,
@@ -2783,20 +2908,25 @@ class AgentPanel(QWidget):
                 payload.update(status="timeout",
                                message="The agent stopped waiting before the "
                                        "approval; nothing ran.")
+            elif both:
+                runs = {}
+                for n, target in enumerate(targets):
+                    label = str(target.get("label") or f"run {n + 1}")
+                    runs[label] = _one(target, f"_{n}")
+                done = all(r.get("status") == "completed"
+                           for r in runs.values())
+                payload.update(status="completed" if done else "error",
+                               runs=runs,
+                               ok=done and all(r.get("ok")
+                                               for r in runs.values()))
+                if not done:
+                    payload["message"] = "; ".join(
+                        f"{k}: {r.get('message')}" for k, r in runs.items()
+                        if r.get("status") != "completed")
             else:
-                try:
-                    res = session.run_script(script, req.id, log_path)
-                    payload.update(status="completed", ok=res.ok,
-                                   result=res.result,
-                                   transcript_complete=res.transcript_complete)
-                    payload.update(agent_bridge.cap_transcript(
-                        res.transcript,
-                        os.path.join(bridge, f"transcript_{req.id}.txt")))
-                except LiveSessionError as exc:
-                    payload.update(status="error", message=str(exc))
-                except Exception as exc:  # noqa: BLE001
-                    logger.exception("Tessent script failed")
-                    payload.update(status="error", message=f"unexpected: {exc}")
+                payload.update(_one(targets[0], ""))
+                if len(self._tessent_sessions().get("targets") or {}) > 1:
+                    payload["run"] = targets[0].get("label", "")
             try:
                 agent_bridge.respond(bridge, req.id, payload)
             except Exception:  # noqa: BLE001
@@ -2809,24 +2939,34 @@ class AgentPanel(QWidget):
     def _start_tessent_worker(fn) -> None:
         threading.Thread(target=fn, daemon=True).start()
 
+    @staticmethod
+    def _tessent_output_text(payload: dict) -> str:
+        parts = [("Tessent returned OK." if payload.get("ok")
+                  else "Tessent reported an error.")]
+        result = (payload.get("result") or "").strip()
+        if result:
+            parts.append("Result:\n" + result[:_CHAT_OUTPUT_CHARS])
+        transcript = (payload.get("transcript") or "").strip()
+        if transcript:
+            parts.append("Transcript:\n" + transcript[:_CHAT_OUTPUT_CHARS])
+        if (len(result) > _CHAT_OUTPUT_CHARS
+                or len(transcript) > _CHAT_OUTPUT_CHARS):
+            parts.append("(shortened here; the agent received the full text)")
+        if not result and not transcript:
+            parts.append("(no output)")
+        return "\n".join(parts)
+
     def _on_tessent_done(self, payload: dict) -> None:
         self._bridge_running = None
         status = payload.get("status")
-        if status == "completed":
-            parts = [("Tessent returned OK." if payload.get("ok")
-                      else "Tessent reported an error.")]
-            result = (payload.get("result") or "").strip()
-            if result:
-                parts.append("Result:\n" + result[:_CHAT_OUTPUT_CHARS])
-            transcript = (payload.get("transcript") or "").strip()
-            if transcript:
-                parts.append("Transcript:\n" + transcript[:_CHAT_OUTPUT_CHARS])
-            if (len(result) > _CHAT_OUTPUT_CHARS
-                    or len(transcript) > _CHAT_OUTPUT_CHARS):
-                parts.append("(shortened here; the agent received the full text)")
-            if not result and not transcript:
-                parts.append("(no output)")
-            self._append_chat("Tessent", "\n".join(parts))
+        if payload.get("runs"):
+            for label, run in payload["runs"].items():
+                text = (self._tessent_output_text(run)
+                        if run.get("status") == "completed"
+                        else "Did not run: " + str(run.get("message")))
+                self._append_chat("Tessent", f"[{label}] {text}")
+        elif status == "completed":
+            self._append_chat("Tessent", self._tessent_output_text(payload))
         else:
             self._append_chat("Tessent", "Did not run: "
                               + str(payload.get("message", status)))
@@ -2966,25 +3106,41 @@ class AgentPanel(QWidget):
         work = getattr(sess, "work_dir", "") if sess is not None else ""
         if not work:
             return
-        path = os.path.join(work, agent_bridge.LIVE_EVIDENCE_FILE)
-        try:
-            stamp = os.stat(path).st_mtime_ns
-        except OSError:
+        baseline = self._read_new_evidence(
+            os.path.join(work, agent_bridge.BASELINE_EVIDENCE_FILE),
+            "_baseline_evidence_stamp")
+        if baseline is not None:
+            self._append_trace(
+                "✓ Tessent measurement of run A (baseline) collected — kept "
+                "with the comparison; run B's report is unchanged.")
+            self.baseline_evidence_collected.emit(baseline)
+        data = self._read_new_evidence(
+            os.path.join(work, agent_bridge.LIVE_EVIDENCE_FILE),
+            "_live_evidence_stamp")
+        if data is None:
             return
-        if stamp == getattr(self, "_live_evidence_stamp", None):
-            return
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError):
-            return
-        self._live_evidence_stamp = stamp
         n = len(data.get("analyses") or [])
         self._append_trace(
             f"✓ Tessent measurement collected ({n} analyze_fault sample(s)"
             f"{', report_statistics' if data.get('statistics') else ''}) — "
             "folded into the report (Summary, Triage).")
         self.tool_evidence_collected.emit(data)
+
+    def _read_new_evidence(self, path: str, stamp_attr: str) -> Optional[dict]:
+        """The JSON at *path* if it changed since the last read, else None."""
+        try:
+            stamp = os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+        if stamp == getattr(self, stamp_attr, None):
+            return None
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        setattr(self, stamp_attr, stamp)
+        return data if isinstance(data, dict) else None
 
     # -- stopping a turn -----------------------------------------------------
 

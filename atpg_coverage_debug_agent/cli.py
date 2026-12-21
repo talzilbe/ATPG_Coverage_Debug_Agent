@@ -17,6 +17,7 @@ import logging
 import sys
 from typing import List, Optional
 
+from .analysis.fault_model import info_of, value_label
 from .analysis.recommend import explain_category
 from .app import run_analysis
 from .models import AnalysisReport
@@ -36,6 +37,11 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="Path to the Tessent ATPG fault list.")
     parser.add_argument("--constraints", default=None,
                         help="Path to the constraint file (optional).")
+    parser.add_argument("--fault-model", default="auto",
+                        choices=["auto", "stuck", "transition"],
+                        help="Fault model of the list; auto reads the list "
+                             "header, then the run's dofiles, then the file "
+                             "names (default auto).")
     parser.add_argument("--report-md", default=None,
                         help="Write a Markdown report to this path.")
     parser.add_argument("--report-csv", default=None,
@@ -152,9 +158,10 @@ def _emit_visualizer_script(args, faults_path: Optional[str]) -> int:
     return 0
 
 
-def _print_explanation(subclass: str) -> int:
+def _print_explanation(subclass: str, fault_model: str = "auto") -> int:
     """Print catalogue knowledge for *subclass*. Returns a process exit code."""
-    data = explain_category(subclass)
+    data = explain_category(subclass, None if fault_model == "auto"
+                            else fault_model)
     if not data.get("known"):
         print(f"'{data['subclass']}' is not in the catalogue, so nothing can "
               f"be stated about it.", file=sys.stderr)
@@ -201,7 +208,8 @@ def _print_triage(report: AnalysisReport, fix_limit: int) -> None:
 
     loss_stats = stats.loss_stats
     if loss_stats:
-        print("\n  Category      Faults        %   sa0/sa1   Imbalance")
+        v0, v1 = (value_label(info_of(report).model, v) for v in "01")
+        print(f"\n  Category      Faults        %   {v0}/{v1}   Imbalance")
         for st in loss_stats[:10]:
             print(f"  {st.subclass_id:<12s} {st.count:>6d} {st.pct:>7.2f}%   "
                   f"{st.sa0}/{st.sa1}   {st.sa_asymmetry:.2f}")
@@ -303,6 +311,11 @@ def _print_summary(report: AnalysisReport) -> None:
     print("=" * 60)
     print(f"Total faults analysed : {s.total_faults}")
     print(f"Coverage-loss faults  : {s.coverage_loss_count}")
+    model = info_of(report)
+    if model.is_transition:
+        print(f"Fault model           : {model.describe()}")
+        for setting in model.settings:
+            print(f"  at-speed setting    : {setting}")
     if s.coverage_loss_count:
         print("\nEvidence basis of the coverage loss:")
         print(f"  mapped onto netlist : {s.mapped_count}")
@@ -489,7 +502,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     if args.explain:
-        return _print_explanation(args.explain)
+        return _print_explanation(args.explain, args.fault_model)
 
     if args.list_vis_profiles:
         return _print_vis_profiles()
@@ -506,7 +519,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     try:
-        report = run_analysis(args.netlist, args.faults, args.constraints)
+        report = run_analysis(args.netlist, args.faults, args.constraints,
+                              fault_model=args.fault_model)
     except (FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

@@ -940,6 +940,13 @@ def serialize_context(report: Any) -> Dict[str, Any]:
 
     payload["census"] = build_census(report).as_dict()
 
+    from .fault_model import info_of
+    model = info_of(report)
+    payload["fault_model"] = dict(model.as_dict(), title=model.title, note=(
+        "Fault value 0/1 means slow-to-rise/slow-to-fall for transition "
+        "(at-speed) faults and stuck-at-0/1 for stuck-at faults; every "
+        "'sa0'/'sa1' field uses those meanings."))
+
     if summary is not None:
         mapped = getattr(summary, "mapped_count", 0) or 0
         unmapped = getattr(summary, "unmapped_count", 0) or 0
@@ -1138,7 +1145,8 @@ def visualizer_commands(context: Optional[Dict[str, Any]],
 #: ``census`` is first and is returned unconditionally: it is the one thing
 #: that makes an unexplained residual impossible, and a caller must not be
 #: able to filter it away by asking for something else.
-CONTEXT_SECTIONS = ("census", "snapshot", "evidence", "coverage_metrics",
+CONTEXT_SECTIONS = ("census", "fault_model", "snapshot", "evidence",
+                    "coverage_metrics",
                     "fault_list", "unrecognised_fault_classes",
                     "constraint_parsing", "analysis_config", "patterns",
                     "warnings", "waivers", "visualizer", "open_questions",
@@ -2343,6 +2351,9 @@ def serialize_report_for_compare(fault_results: Any, summary: Any,
     regression tools (baseline side)."""
     faults = [serialize_fault_result(fr, full=False)
               for fr in (fault_results or [])]
+    # The stuck/transition value lets a baseline sample run analyze_fault.
+    for row, fr in zip(faults, fault_results or []):
+        row["fault_type"] = getattr(fr.fault, "fault_type", None)
     summ = {}
     if summary is not None:
         summ = {

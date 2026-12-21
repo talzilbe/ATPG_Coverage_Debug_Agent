@@ -39,6 +39,8 @@ _KEY = "github_token"
 #: window (update / reopen hand-off). It never touches the disk, so it also
 #: covers a token the user chose *not* to remember.
 HANDOFF_ENV = "ATPG_HANDOFF_GITHUB_TOKEN"
+#: Path of a 0600 file holding the token (reopen on another machine).
+HANDOFF_FILE_ENV = "ATPG_HANDOFF_TOKEN_FILE"
 
 
 def _home_dir() -> Path:
@@ -222,6 +224,19 @@ def take_handoff_token() -> str:
     """The token the previous window handed over, or "".
 
     The variable is removed from this process so no child (the Copilot CLI,
-    a terminal, Tessent) inherits it.
+    a terminal, Tessent) inherits it.  A token handed over in a file (a
+    reopen on another machine) is read once and the file deleted.
     """
-    return (os.environ.pop(HANDOFF_ENV, "") or "").strip()
+    token = (os.environ.pop(HANDOFF_ENV, "") or "").strip()
+    path = os.environ.pop(HANDOFF_FILE_ENV, "") or ""
+    if path:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                token = token or handle.read().strip()
+        except OSError:
+            pass
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    return token

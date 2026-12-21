@@ -97,16 +97,19 @@ def apply_exclusions(report: AnalysisReport,
     edited.sources = getattr(report, "sources", None)
     edited.investigation = getattr(report, "investigation", None)
     edited.netlist_digest = getattr(report, "netlist_digest", None)
+    edited.fault_model = getattr(report, "fault_model", None)
 
     # Waived faults must also leave the triage, so the fix plan stops
     # recommending work on a category the analyst has written off.
     base_stats = getattr(report, "statistics", None)
     if base_stats is not None:
+        from .fault_model import model_of
         edited.statistics = subtract_statistics(base_stats, removed_faults)
         edited.selected_categories = enrich_categories(
             select_categories(edited.statistics), kept_faults)
         edited.recommendations = build_recommendations(
-            edited.statistics, edited.selected_categories)
+            edited.statistics, edited.selected_categories,
+            fault_model=model_of(report))
 
     edited.edits = {
         "excluded_classes": sorted(ex_classes),

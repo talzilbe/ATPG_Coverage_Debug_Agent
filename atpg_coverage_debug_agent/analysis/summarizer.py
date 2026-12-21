@@ -201,7 +201,8 @@ def build_report(netlist: VerilogNetlist, faults: List[FaultRecord],
                  config: Optional[AnalysisConfig] = None,
                  faults_path: str = "",
                  fault_list_candidates=None,
-                 cache=None, locate=None) -> AnalysisReport:
+                 cache=None, locate=None,
+                 fault_model: str = "stuck") -> AnalysisReport:
     """Run the full analysis pipeline and return an :class:`AnalysisReport`.
 
     Args:
@@ -298,7 +299,8 @@ def build_report(netlist: VerilogNetlist, faults: List[FaultRecord],
         progress(0, 0, "Profiling hard-to-test fault sites")
     profile_categories(selected, results, connectivity, constraints,
                        cache=cache)
-    recommendations = build_recommendations(triage_stats, selected)
+    recommendations = build_recommendations(triage_stats, selected,
+                                            fault_model=fault_model)
 
     logger.info(
         "Analysis complete: %d total faults, %d coverage-loss faults, "

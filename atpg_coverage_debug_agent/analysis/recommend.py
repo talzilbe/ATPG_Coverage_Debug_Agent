@@ -150,7 +150,8 @@ def _confidence_for(category: SelectedCategory) -> VerdictConfidence:
     return VerdictConfidence.REDUCED
 
 
-def _evidence_for(category: SelectedCategory) -> List[str]:
+def _evidence_for(category: SelectedCategory,
+                  fault_model: str = "stuck") -> List[str]:
     """Assemble the supporting facts for *category*, each with its source."""
     stat = category.stat
     lines = [
@@ -173,14 +174,18 @@ def _evidence_for(category: SelectedCategory) -> List[str]:
 
     total_sa = stat.sa0 + stat.sa1
     if total_sa:
-        detail = (f"stuck-at split is {stat.sa0} sa0 / {stat.sa1} sa1 "
-                  f"(imbalance {stat.sa_asymmetry:.2f})")
+        if fault_model == "transition":
+            detail = (f"slow-to-rise / slow-to-fall split is {stat.sa0} str "
+                      f"/ {stat.sa1} stf (imbalance {stat.sa_asymmetry:.2f})")
+        else:
+            detail = (f"stuck-at split is {stat.sa0} sa0 / {stat.sa1} sa1 "
+                      f"(imbalance {stat.sa_asymmetry:.2f})")
         if stat.sa_asymmetry >= SA_ASYMMETRY_HIGH:
             detail += (" — a strong skew, consistent with a fixed value held "
                        "upstream of the fault sites")
         lines.append(_tag(EvidenceSource.FAULT_LIST, detail + "."))
 
-    info = describe_subclass(stat.subclass_id)
+    info = describe_subclass(stat.subclass_id, fault_model)
     if info and info.primary_causes:
         lines.append(_tag(
             EvidenceSource.FAULT_LIST,
@@ -223,10 +228,11 @@ def _evidence_for(category: SelectedCategory) -> List[str]:
     return lines
 
 
-def _caveats_for(category: SelectedCategory, fix: FixAction) -> List[str]:
+def _caveats_for(category: SelectedCategory, fix: FixAction,
+                 fault_model: str = "stuck") -> List[str]:
     """Collect the warnings that apply to *fix* in *category*."""
     caveats: List[str] = []
-    info = describe_subclass(category.subclass_id)
+    info = describe_subclass(category.subclass_id, fault_model)
     if info and info.caveat:
         caveats.append(info.caveat)
     if fix.caveat:
@@ -256,7 +262,8 @@ def _preferred_fix_ids(category: SelectedCategory) -> List[str]:
     return preferred
 
 
-def _ordered_fixes(category: SelectedCategory) -> List[FixAction]:
+def _ordered_fixes(category: SelectedCategory,
+                   fault_model: str = "stuck") -> List[FixAction]:
     """Return the category's fixes, promoting any the evidence points at.
 
     Cone tracing can identify *which* structure is blocking the faults — a
@@ -265,7 +272,7 @@ def _ordered_fixes(category: SelectedCategory) -> List[FixAction]:
     the front, because the generic ordering by cost no longer reflects what is
     actually known.
     """
-    actions = fixes_for_subclass(category.subclass_id)
+    actions = fixes_for_subclass(category.subclass_id, fault_model)
     preferred = _preferred_fix_ids(category)
     if not preferred:
         return actions
@@ -278,6 +285,7 @@ def build_recommendations(
     stats: DerivedStatistics,
     selected: Optional[List[SelectedCategory]] = None,
     max_fixes_per_category: int = DEFAULT_MAX_FIXES_PER_CATEGORY,
+    fault_model: Optional[str] = None,
 ) -> List[Recommendation]:
     """Produce ranked fix proposals for the selected coverage-loss categories.
 
@@ -291,6 +299,8 @@ def build_recommendations(
         selected: Categories to cover. Defaults to running
             :func:`.statistics.select_categories` over *stats*.
         max_fixes_per_category: Cap on proposals per category.
+        fault_model: ``transition`` for at-speed fault lists; stuck-at
+            otherwise.
 
     Returns:
         Recommendations ordered best-first. Empty when there is no coverage
@@ -300,6 +310,7 @@ def build_recommendations(
         selected = select_categories(stats)
     if not selected:
         return []
+    model = str(fault_model or "stuck").lower()
 
     from . import fix_history
     try:
@@ -317,10 +328,10 @@ def build_recommendations(
     scored = []
     for category in selected:
         confidence = _confidence_for(category)
-        evidence = _evidence_for(category)
+        evidence = _evidence_for(category, model)
         verdict = getattr(category, "verdict", None)
         concentration = (verdict.scores.concentration if verdict else 0.0)
-        actions = _ordered_fixes(category)
+        actions = _ordered_fixes(category, model)
         preferred = set(_preferred_fix_ids(category))
         actions = sorted(
             actions, key=lambda a: _history_adjust(a.fix_id,
@@ -360,7 +371,7 @@ def build_recommendations(
             fix=action,
             confidence=confidence,
             evidence=lines,
-            caveats=_caveats_for(category, action),
+            caveats=_caveats_for(category, action, model),
             actionable=(verdict.actionable if verdict else "partial"),
             hotspot=(verdict.hotspot if verdict else ""),
             history=(dict(past, verdict=fix_history.verdict(past))
@@ -372,11 +383,13 @@ def build_recommendations(
     return recommendations
 
 
-def explain_category(subclass_id: str) -> Dict[str, object]:
+def explain_category(subclass_id: str,
+                     fault_model: Optional[str] = None) -> Dict[str, object]:
     """Return everything known about *subclass_id* as a plain dict.
 
     Args:
         subclass_id: A dotted class id such as ``AU.TC``.
+        fault_model: ``transition`` reads the at-speed meaning and fixes.
 
     Returns:
         A dict describing the subclass and its catalogued fixes. When the id is
@@ -384,7 +397,7 @@ def explain_category(subclass_id: str) -> Dict[str, object]:
         asserted about it.
     """
     key = (subclass_id or "").strip().upper()
-    info = describe_subclass(key)
+    info = describe_subclass(key, fault_model)
     if info is None:
         return {
             "subclass": key,
@@ -418,6 +431,6 @@ def explain_category(subclass_id: str) -> Dict[str, object]:
                 "requires_measurement": f.requires_measurement,
                 "caveat": f.caveat,
             }
-            for f in fixes_for_subclass(key)
+            for f in fixes_for_subclass(key, fault_model)
         ],
     }

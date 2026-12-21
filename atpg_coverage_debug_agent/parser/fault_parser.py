@@ -147,6 +147,10 @@ class FaultListHeader:
     declared_formats: List[List[str]] = field(default_factory=list)
     per_model_counts: Dict[str, Dict[str, int]] = field(default_factory=dict)
     instance_prefixes: List[str] = field(default_factory=list)
+    #: ``(index of the first record, model)`` for every FaultType block, so a
+    #: multi-model list can be split without a field on each record.
+    model_starts: List[Tuple[int, str]] = field(default_factory=list,
+                                                repr=False)
 
     @property
     def collapsing_label(self) -> str:
@@ -451,6 +455,8 @@ def _parse_mtfi(lines: Iterator[str], config: AnalysisConfig,
                 current_model = arg.strip('"').strip() or "(unspecified)"
                 if current_model not in header.fault_models:
                     header.fault_models.append(current_model)
+                header.model_starts.append((len(result.records),
+                                            current_model))
             elif lowered == "instance":
                 instance_prefix = arg.strip('"').strip()
                 if instance_prefix not in header.instance_prefixes:

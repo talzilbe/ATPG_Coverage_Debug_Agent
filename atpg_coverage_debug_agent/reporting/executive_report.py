@@ -240,10 +240,20 @@ def build_executive_html(summary: ExecutiveSummary,
     """
     design = design_name or summary.design or "design"
     stamp = datetime.now().strftime("%B %d, %Y %H:%M")
+    model = getattr(summary, "fault_model", "") or ""
+    model_line = ""
+    if model:
+        from ..analysis.fault_model import model_title
+        design = f"{design} \u00b7 {model_title(model)}"
+        model_line = (f"<p style='margin-top:-4px;'>{_badge('at-speed', 'badge-warn')} "
+                      f"<b>Fault model:</b> "
+                      f"{_esc(getattr(summary, 'fault_model_note', '') or model_title(model))}"
+                      "</p>")
     body = (
         f"<h1>Coverage summary &mdash; {_esc(design)}</h1>"
         f"<p style='color:#555; font-size:9.5pt; margin-top:-6px;'>"
         f"Executive view &middot; {stamp}</p>"
+        + model_line
         + _status(summary, links)
         + _headline(summary)
         + _categories(summary, links)

@@ -15,7 +15,7 @@ inspected.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional
 
 #: Fault classes that never represent coverage loss.
@@ -408,15 +408,101 @@ SUBCLASS_CATALOG: Dict[str, SubclassInfo] = dict([
 ])
 
 
-def describe_subclass(dotted_class: str) -> Optional[SubclassInfo]:
+def _transition(base_id: str, **changes) -> tuple:
+    return base_id, replace(SUBCLASS_CATALOG[base_id], **changes)
+
+
+#: Where a transition (at-speed) fault list reads differently. Every other
+#: subclass means the same for both models and uses SUBCLASS_CATALOG.
+TRANSITION_OVERLAY: Dict[str, SubclassInfo] = dict([
+    _transition(
+        "AU",
+        title="ATPG untestable at speed (unclassified)",
+        meaning=(
+            "ATPG proved that no launch-and-capture pattern exists for this "
+            "transition fault, and the fault list gives no subtype. In "
+            "at-speed runs this is mostly the run's own restrictions: inputs "
+            "held between launch and capture, outputs not observed at "
+            "speed, clock restrictions, and paths excluded from at-speed "
+            "timing."
+        ),
+        primary_causes=[
+            "Primary inputs held between launch and capture (holdpi), so a "
+            "transition that must start at an input cannot be launched.",
+            "Clock restrictions or clock controls that never pulse the "
+            "launch and capture clocks the fault needs in one pattern.",
+            "False or multicycle paths excluded from at-speed capture.",
+            "Outputs masked or not strobed at speed.",
+            "A constraint, tie or depth limit not attributed to a subclass.",
+        ],
+        evidence_needed=[
+            "[offline] The at-speed settings of the run (listed with the "
+            "fault model in this report).",
+            "[offline] Hierarchy clustering to find where the loss "
+            "concentrates, e.g. at an input boundary or a clock crossing.",
+            "[live] report_false_paths -X_statistics and "
+            "report_clock_controls.",
+            "[live] analyze_fault on sampled faults.",
+        ],
+        fix_ids=["ts_review_atspeed_settings", "ts_false_path_waive",
+                 "ts_capture_clocking", "generic_review"],
+        caveat=(
+            "Much of this population is expected at-speed loss caused by the "
+            "run's restrictions. Compare with the stuck-at run of the same "
+            "design before treating it as recoverable."
+        ),
+    ),
+    _transition(
+        "AU.PC",
+        primary_causes=list(SUBCLASS_CATALOG["AU.PC"].primary_causes) + [
+            "In at-speed runs, an input held between launch and capture "
+            "(holdpi) blocks every fault whose launch needs that input to "
+            "change.",
+        ],
+        fix_ids=list(SUBCLASS_CATALOG["AU.PC"].fix_ids)
+        + ["ts_review_atspeed_settings"],
+    ),
+    _transition(
+        "AU.SEQ",
+        meaning=(
+            "The fault effect needs more clock cycles than ATPG may explore. "
+            "A transition fault needs a launch and a capture cycle, so every "
+            "non-scan element on the path costs more than it does for "
+            "stuck-at."
+        ),
+        fix_ids=list(SUBCLASS_CATALOG["AU.SEQ"].fix_ids)
+        + ["ts_capture_clocking"],
+    ),
+    _transition(
+        "AU.MPO",
+        meaning=(
+            "The only observation path ends at a masked primary output. "
+            "At-speed runs usually mask outputs that cannot be strobed at "
+            "speed, so this loss is mostly by design."
+        ),
+        fix_ids=["ts_output_mask_review"],
+        auto_waive_hint=(
+            "Faults observable only at outputs masked for at-speed test are "
+            "expected transition loss and are normally waived."
+        ),
+    ),
+])
+
+
+def describe_subclass(dotted_class: str,
+                      fault_model: Optional[str] = None
+                      ) -> Optional[SubclassInfo]:
     """Return catalogue knowledge for *dotted_class*, or ``None`` if unknown.
 
     Lookup is exact first (``AU.TC``), then falls back to the coarse family
     (``AU``). This mirrors the routing precedence used during manual debug:
-    exact subclass, then family, then generic handling.
+    exact subclass, then family, then generic handling. A ``transition``
+    *fault_model* reads :data:`TRANSITION_OVERLAY` first.
 
     Args:
         dotted_class: A class id such as ``AU.TC``, ``UO.AAB`` or ``UC``.
+        fault_model: ``transition`` for at-speed fault lists; anything else
+            means stuck-at.
 
     Returns:
         The matching :class:`SubclassInfo`, or ``None`` when neither the exact
@@ -425,6 +511,15 @@ def describe_subclass(dotted_class: str) -> Optional[SubclassInfo]:
     key = (dotted_class or "").strip().upper()
     if not key:
         return None
+    if str(fault_model or "").lower() == "transition":
+        info = TRANSITION_OVERLAY.get(key)
+        if info is not None:
+            return info
+        if key not in SUBCLASS_CATALOG:
+            family = key.split(".", 1)[0]
+            info = TRANSITION_OVERLAY.get(family)
+            if info is not None:
+                return info
     info = SUBCLASS_CATALOG.get(key)
     if info is not None:
         return info

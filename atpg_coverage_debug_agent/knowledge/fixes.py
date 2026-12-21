@@ -16,7 +16,7 @@ Two rules are enforced by the data model rather than by convention:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 #: Hard ceiling on the ATPG abort limit. Higher values cause impractical
 #: pattern-generation runtimes for negligible additional coverage.
@@ -589,6 +589,123 @@ FIX_CATALOG: Dict[str, FixAction] = dict([
         caveat=f"Settings above {MAX_ABORT_LIMIT} are not permitted.",
     )),
 
+    # -- At-speed (transition) only; reached through TRANSITION_OVERLAY -----
+    _entry(FixAction(
+        fix_id="ts_review_atspeed_settings",
+        title="Review the at-speed restrictions this run applied",
+        applies_to=["AU", "AU.PC"],
+        rationale=(
+            "Transition patterns launch and capture at speed, so the run's "
+            "restrictions decide what can be tested: primary inputs held "
+            "between launch and capture (holdpi), outputs not observed at "
+            "speed, and clock restrictions. Faults that need what a "
+            "restriction forbids become ATPG untestable, usually without a "
+            "subtype."
+        ),
+        preconditions=[
+            "The run's at-speed settings are known (listed with the fault "
+            "model in this report, or in report_environment).",
+            "The tester and timing sign-off allow the restriction to be "
+            "relaxed before any what-if run is attempted.",
+        ],
+        commands=[
+            "report_environment",
+            "report_clock_controls",
+            "report_statistics -detailed_analysis",
+            "# What-if only, one restriction at a time, for example:",
+            "set_transition_holdpi off",
+        ],
+        expected_effect=(
+            "The share of unclassified AU that each restriction explains. A "
+            "restriction the flow needs makes that share expected loss."
+        ),
+        effort="medium",
+        risk="medium",
+        requires_measurement=True,
+        feasibility_rank=2,
+        caveat=(
+            "Relax a restriction only where the tester and timing allow it; "
+            "a pattern that is not valid at speed is worse than a coverage "
+            "gap."
+        ),
+    )),
+    _entry(FixAction(
+        fix_id="ts_false_path_waive",
+        title="Separate faults on false and multicycle paths",
+        applies_to=["AU"],
+        rationale=(
+            "Paths declared false or multicycle are excluded from at-speed "
+            "capture, so their transition faults are untestable by design "
+            "and belong in the waiver list, not in the gap to close."
+        ),
+        preconditions=[
+            "The run read timing exceptions (false or multicycle paths).",
+        ],
+        commands=[
+            "report_false_paths -X_statistics",
+        ],
+        expected_effect=(
+            "The faults explained by timing exceptions, which can be waived "
+            "with the exception as the reason."
+        ),
+        effort="low",
+        risk="low",
+        requires_measurement=False,
+        feasibility_rank=1,
+    )),
+    _entry(FixAction(
+        fix_id="ts_capture_clocking",
+        title="Check the launch and capture clocking of the affected domains",
+        applies_to=["AU", "AU.SEQ"],
+        rationale=(
+            "A transition fault needs its launch and capture clocks pulsed "
+            "in one pattern. The clock controls (OCC) and the clock "
+            "restriction decide which pairs exist; logic between domains "
+            "that are never pulsed together cannot be tested at speed."
+        ),
+        preconditions=[
+            "The dominant cluster sits on a clock-domain crossing or behind "
+            "a clock that the clock controls do not pulse twice.",
+        ],
+        commands=[
+            "report_clock_controls",
+            "report_clocks",
+            "# Compare the clock domains of the dominant cluster with the "
+            "clock_control definitions of the run",
+        ],
+        expected_effect=(
+            "Either a missing launch/capture combination to add to the clock "
+            "controls, or confirmation that the crossing is untestable at "
+            "speed by design."
+        ),
+        effort="medium",
+        risk="low",
+        requires_measurement=True,
+        feasibility_rank=2,
+    )),
+    _entry(FixAction(
+        fix_id="ts_output_mask_review",
+        title="Confirm the masked outputs are masked by design",
+        applies_to=["AU.MPO"],
+        rationale=(
+            "At-speed runs usually mask primary outputs that cannot be "
+            "strobed at speed. Faults observable only there are expected "
+            "loss for the transition model."
+        ),
+        preconditions=[],
+        commands=[
+            "report_output_masks",
+        ],
+        expected_effect=(
+            "A list of masks to keep (waive the faults) or to lift in a "
+            "follow-up run."
+        ),
+        effort="low",
+        risk="low",
+        requires_measurement=False,
+        feasibility_rank=1,
+    )),
+
     # -- Fallback ---------------------------------------------------------
     _entry(FixAction(
         fix_id="generic_review",
@@ -616,7 +733,8 @@ FIX_CATALOG: Dict[str, FixAction] = dict([
 ])
 
 
-def fixes_for_subclass(dotted_class: str) -> List[FixAction]:
+def fixes_for_subclass(dotted_class: str,
+                       fault_model: Optional[str] = None) -> List[FixAction]:
     """Return the catalogued fixes for *dotted_class*, best candidate first.
 
     Ordering comes from the subclass catalogue, which lists fix ids in the
@@ -625,6 +743,8 @@ def fixes_for_subclass(dotted_class: str) -> List[FixAction]:
 
     Args:
         dotted_class: A class id such as ``AU.TC`` or ``UO.AAB``.
+        fault_model: ``transition`` picks the at-speed entries; anything
+            else uses the stuck-at catalogue.
 
     Returns:
         Matching :class:`FixAction` objects. Falls back to the generic review
@@ -632,7 +752,7 @@ def fixes_for_subclass(dotted_class: str) -> List[FixAction]:
     """
     from .subclasses import describe_subclass  # local: avoids import cycle
 
-    info = describe_subclass(dotted_class)
+    info = describe_subclass(dotted_class, fault_model)
     ids = list(info.fix_ids) if info else []
     actions = [FIX_CATALOG[i] for i in ids if i in FIX_CATALOG]
     return actions or [FIX_CATALOG["generic_review"]]

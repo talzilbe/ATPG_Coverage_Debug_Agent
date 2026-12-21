@@ -182,6 +182,8 @@ def test_explain_opens_run_b_and_hands_the_agent_the_comparison(
         window, run_b_files, monkeypatch):
     runs = []
     monkeypatch.setattr(window.agent_panel, "blocking_gaps", lambda: [])
+    monkeypatch.setattr(window.agent_panel, "should_suggest_visualizer",
+                        lambda: False)
     monkeypatch.setattr(window.agent_panel, "on_run",
                         lambda: runs.append(True))
     p = window.compare_panel
@@ -223,6 +225,54 @@ def test_explain_says_what_is_missing_when_the_agent_is_not_ready(
     assert runs == []
     assert window.tabs.tabText(window.tabs.currentIndex()) == "Compare Runs"
     assert "Copilot CLI: not found" in p.state_label.text()
+
+
+@pytest.mark.parametrize("choice", ["open", "cancel", "run"])
+def test_explain_asks_about_the_visualizer_like_run_does(
+        window, run_b_files, monkeypatch, choice):
+    runs, asked = [], []
+    agent = window.agent_panel
+    monkeypatch.setattr(agent, "blocking_gaps", lambda: [])
+    monkeypatch.setattr(agent, "should_suggest_visualizer", lambda: True)
+    monkeypatch.setattr(agent, "ask_open_visualizer",
+                        lambda: asked.append(True) or choice)
+    monkeypatch.setattr(agent, "on_run", lambda: runs.append(True))
+    p = window.compare_panel
+    p.side_a.set_spec(A_FILES)
+    p.side_b.set_spec(run_b_files)
+    p.run_sync()
+    window._switch_to_tab("Compare Runs")
+    p.on_explain()
+    assert asked == [True]
+    tab = window.tabs.tabText(window.tabs.currentIndex())
+    if choice == "run":
+        assert runs == [True] and tab == "Agent Smith"
+        # The agent's own Run check is skipped, so the user is asked once.
+        assert agent._skip_visualizer_once
+    else:
+        assert runs == []
+        assert window._report is not p.reports()[1]
+    if choice == "open":
+        assert "Visualizer" in tab
+        assert "Ask Agent Smith" in p.state_label.text()
+    if choice == "cancel":
+        assert tab == "Compare Runs"
+
+
+def test_explain_does_not_ask_when_no_visualizer_is_needed(
+        window, run_b_files, monkeypatch):
+    agent = window.agent_panel
+    monkeypatch.setattr(agent, "blocking_gaps", lambda: [])
+    monkeypatch.setattr(agent, "should_suggest_visualizer", lambda: False)
+    monkeypatch.setattr(agent, "ask_open_visualizer",
+                        lambda: pytest.fail("must not ask"))
+    monkeypatch.setattr(agent, "on_run", lambda: None)
+    p = window.compare_panel
+    p.side_a.set_spec(A_FILES)
+    p.side_b.set_spec(run_b_files)
+    p.run_sync()
+    p.on_explain()
+    assert window._report is p.reports()[1]
 
 
 def test_an_open_analysis_becomes_run_b_by_default(qapp, run_b_files):
@@ -307,3 +357,40 @@ def test_the_help_explains_how_to_run_a_comparison():
                  "compare_runs"):
         assert text in html
     assert mw._TAB_HELP["Compare Runs"] == "compare"
+
+
+def _at_speed_copy(spec, tmp_path):
+    faults = tmp_path / "at_speed.mtfi"
+    faults.write_text(Path(spec["faults"]).read_text().replace(
+        "FaultType (Stuck)", "FaultType (Transition)"))
+    return dict(spec, faults=str(faults), label="B (at-speed)")
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+def test_comparing_stuck_at_with_at_speed_is_flagged(panel, run_b_files,
+                                                     tmp_path, monkeypatch,
+                                                     confirm):
+    panel.side_a.set_spec(A_FILES)
+    panel.side_b.set_spec(_at_speed_copy(run_b_files, tmp_path))
+    assert panel.run_sync()
+    comp = panel.comparison()
+    assert comp.model_mismatch
+    assert comp.fault_models == {"a": "stuck", "b": "transition"}
+    assert comp.headlines[0].startswith("Not comparable")
+    assert "different fault models" in panel.state_label.text()
+    sent = []
+    panel.explain_requested.connect(lambda *a: sent.append(a))
+    monkeypatch.setattr(panel, "confirm_mixed_models", lambda: confirm)
+    panel.on_explain()
+    assert bool(sent) is confirm
+
+
+def test_same_model_comparisons_are_not_flagged(panel, run_b_files,
+                                                monkeypatch):
+    panel.side_a.set_spec(A_FILES)
+    panel.side_b.set_spec(run_b_files)
+    panel.run_sync()
+    assert not panel.comparison().model_mismatch
+    monkeypatch.setattr(panel, "confirm_mixed_models",
+                        lambda: pytest.fail("must not ask"))
+    panel.on_explain()
