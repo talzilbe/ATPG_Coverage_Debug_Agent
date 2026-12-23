@@ -585,6 +585,7 @@ class AgentPanel(QWidget):
         self.cli_model_combo.setEditable(True)
         self._free_models = cth_models.load_free_models()
         self._cth_wrapper = cth_models.find_wrapper()
+        self._cth_broken = cth_models.broken_reason()
         self._copilot_models: list = []
         # Token mtime when a free-model call last reported the login invalid.
         self._cth_stale_mtime: Optional[float] = None
@@ -1248,6 +1249,7 @@ class AgentPanel(QWidget):
         v.addWidget(self.auth_log, 1)
 
         self._restore_saved_token()
+        self._restore_handed_api_key()
         return tab
 
     # -- remembered GitHub token ---------------------------------------------
@@ -1287,6 +1289,25 @@ class AgentPanel(QWidget):
         """
         self._persist_token(announce=False)
         return self.auth_token_edit.text().strip()
+
+    def _restore_handed_api_key(self) -> None:
+        key = credentials.take_handoff_api_key()
+        if key:
+            self.api_key_edit.blockSignals(True)
+            self.api_key_edit.setText(key)
+            self.api_key_edit.blockSignals(False)
+
+    def handoff_api_key(self) -> str:
+        """The HTTP endpoint's API key for a window that takes over this one
+        (it is never stored, so it travels the way the token does)."""
+        return self.api_key_edit.text().strip()
+
+    def chat_draft(self) -> str:
+        """The follow-up question typed but not sent."""
+        return self.chat_input.text()
+
+    def set_chat_draft(self, text: str) -> None:
+        self.chat_input.setText(text or "")
 
     def _persist_token(self, announce: bool = True) -> None:
         """Save (or clear) the token according to the 'remember' checkbox."""
@@ -1372,7 +1393,7 @@ class AgentPanel(QWidget):
         if self._free_models:
             header = ("\u2500\u2500 Free \u00b7 Cth.ai \u2014 not counted "
                       "toward your Copilot budget"
-                      + (" (slower: app not opened from a Cth.ai shell)"
+                      + (" (slower: enters the Cth.ai setup on every request)"
                          if slow else "") + " \u2500\u2500")
             self._add_model_header(header)
             if newest is not None:
@@ -1475,7 +1496,8 @@ class AgentPanel(QWidget):
                  + html.escape(cth_models.LIMITS_NOTE)]
         if not self._cth_wrapper:
             parts.append("<span style='color:#a05000;'>"
-                         + html.escape(cth_models.SLOW_NOTE) + "</span>")
+                         + html.escape(cth_models.SLOW_NOTE
+                                       + self._cth_broken_note()) + "</span>")
         if not self.cthai_login_ok(free):
             parts.append("<span style='color:#c62828;'><b>One-time login "
                          "needed</b> \u2014 click <b>Log in\u2026</b> on the "
@@ -1484,6 +1506,22 @@ class AgentPanel(QWidget):
         self.cli_model_note.setVisible(True)
 
     # -- free Cth.ai models: one-time login ------------------------------------
+
+    def _cth_broken_note(self) -> str:
+        reason = cth_models.broken_reason()
+        return (f" The 'copilot' command found here did not work ({reason})."
+                if reason else "")
+
+    def sync_cthai_route(self) -> None:
+        """After a call: a wrapper that just failed is no longer the route."""
+        reason = cth_models.broken_reason()
+        if reason == self._cth_broken:
+            return
+        self._cth_broken = reason
+        self._cth_wrapper = cth_models.find_wrapper()
+        self._refill_model_combo()
+        self._update_model_note()
+        self.refresh_readiness()
 
     def cthai_login_ok(self, free=None) -> bool:
         """True when the Autobots token for *free* (or the selection) exists
@@ -1643,10 +1681,13 @@ class AgentPanel(QWidget):
         free = self.selected_free_model()
         if free is not None:
             if self._cth_wrapper:
-                items.append(("Cth.ai", "ok", "this is a Cth.ai shell", ""))
+                items.append(("Cth.ai", "ok", "direct (no setup delay)", ""))
             elif os.path.isfile(cth_models.setup_command()):
+                problem = cth_models.version_problem()
                 items.append(("Cth.ai", "ok",
-                              "entered per request (slower)", ""))
+                              "entered per request (slower)"
+                              + self._cth_broken_note()
+                              + (" " + problem if problem else ""), ""))
             else:
                 items.append(("Cth.ai", "fail",
                               "Cth setup command not found on this host", ""))
@@ -2332,8 +2373,9 @@ class AgentPanel(QWidget):
         box.setWindowTitle("Use the free models inside Cth.ai")
         box.setText(f"Agent Smith uses {self._model_display()} by default.")
         box.setInformativeText(
-            "Free models are not counted toward your Copilot budget. This "
-            "window was not opened from a Cth.ai shell, so every answer "
+            "Free models are not counted toward your Copilot budget. The "
+            "Cth.ai 'copilot' command cannot be run directly from this "
+            "window, so every answer "
             "first enters the Cth.ai setup (5-15 seconds more each time).\n\n"
             "Reopen the app inside Cth.ai now? A new window opens (about a "
             "minute) and this one closes. You can do it later with "
@@ -2535,6 +2577,7 @@ class AgentPanel(QWidget):
         self.chat_status_label.setVisible(False)
         self.chat_status_label.setText("")
         self._busy_chat = False
+        self.sync_cthai_route()
         if not self._busy_started:
             return 0.0
         elapsed = time.monotonic() - self._busy_started

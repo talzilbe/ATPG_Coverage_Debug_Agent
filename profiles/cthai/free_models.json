@@ -7,5 +7,17 @@
     "autobots_sdk": "3.4.8",
     "cth.ai": "2026.09.p017",
     "vscode_cth": "1.135.0"
-  }
+  },
+  "tool_roots": {
+    "autobots_sdk": "/p/hdk/pu_tu/prd/autobots_sdk",
+    "cth.ai": "/p/hdk/pu_tu/prd/cth.ai",
+    "vscode_cth": "/p/hdk/cad/vscode_cth"
+  },
+  "fallback_versions": ["stable", "latest"],
+  "wrapper_tool": "cth.ai",
+  "wrapper_path": "bin/copilot",
+  "wrapper_noise": ["Outside CTH environment"],
+  "home_env": ["CTH_AI_HOME"],
+  "workarea_env": ["ward", "CTH_AI_WORKAREA", "WORKAREA"],
+  "session_env": ["CTH_SESSION_ID", "CTH_ENV_INDICATOR", "CTH_SETUP_CMD", "CTH_TOOLS_LOADED", "WORKAREA"]
 }

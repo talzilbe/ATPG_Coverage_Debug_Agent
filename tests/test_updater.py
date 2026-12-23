@@ -417,26 +417,50 @@ def test_update_is_refused_while_work_runs(window, monkeypatch):
 
 
 def test_successful_update_restarts_on_the_new_version(window, monkeypatch):
-    handoffs = []
-    monkeypatch.setattr(updater, "apply_update",
-                        lambda: updater.UpdateResult(True, "Updated."))
-    monkeypatch.setattr(window, "_start_handoff", handoffs.append)
+    order, launched = [], []
+    prepare = window._prepare_handoff
+    monkeypatch.setattr(window, "_prepare_handoff",
+                        lambda reason: order.append("save") or prepare(reason))
+    monkeypatch.setattr(updater, "apply_update", lambda: order.append("pull")
+                        or updater.UpdateResult(True, "Updated."))
+    monkeypatch.setattr(window, "_launch_handoff",
+                        lambda p: launched.append(p["reason"]))
     window._update_check = _offer()
     window.run_update_action("update")
-    assert handoffs == ["update"] and not window.errors
+    assert order == ["save", "pull"], "the work is saved before the download"
+    assert launched == ["update"] and not window.errors
 
 
 def test_failed_update_keeps_this_window(window, monkeypatch):
-    handoffs = []
+    launched = []
     monkeypatch.setattr(updater, "apply_update", lambda: updater.UpdateResult(
         False, "git pull failed.", details="not possible to fast-forward"))
     monkeypatch.setattr(updater, "check", lambda: _offer())
-    monkeypatch.setattr(window, "_start_handoff", handoffs.append)
+    monkeypatch.setattr(window, "_launch_handoff", launched.append)
     window._update_check = _offer()
     window.run_update_action("update")
-    assert not handoffs
+    assert not launched
     assert "fast-forward" in window.errors[0]
     assert "keeps running" in window.errors[0]
+    assert not list(updater.handoff_dir().glob("reopen_*")), \
+        "the work saved for a failed update is removed"
+
+
+def test_work_that_cannot_be_saved_never_starts_the_download(window,
+                                                             monkeypatch):
+    from atpg_coverage_debug_agent.gui import reopen
+    pulled = []
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk full")     # not an OSError on purpose
+    monkeypatch.setattr(reopen, "write_snapshot", boom)
+    monkeypatch.setattr(updater, "apply_update", lambda: pulled.append(1))
+    window._update_check = _offer()
+    window.run_update_action("update")
+    assert not pulled, "the files on disk stay the running version"
+    assert "disk full" in window.errors[0]
+    assert "Nothing was lost" in window.errors[0]
+    assert getattr(window, "_reopen_state", None) is None
 
 
 def test_restart_hands_the_work_to_the_new_version(window, tmp_path,

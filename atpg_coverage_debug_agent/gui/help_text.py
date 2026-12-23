@@ -778,27 +778,34 @@ always uses the Gemini with the highest version in the catalogue; among
 models of the same version the first one listed wins. When a newer Gemini is
 added, the agent moves to it by itself, no update needed. Pick a specific
 model to stay on it.</p>
-<p><b>Where you start the app matters for speed.</b> Opened from a Cth.ai
-shell, the free models run directly. Opened anywhere else (a plain terminal,
-or a VS&nbsp;Code that was not started through Cth.ai), every request first
-enters the Cth.ai setup in the background, which adds roughly 5&ndash;15
-seconds per answer; the model list and the note under it say so. Both ways
-work. At start-up the app offers once to reopen inside Cth.ai
+<p><b>Free models answer without delay from any window.</b> The app runs the
+Cth.ai <code>copilot</code> command directly: the one of a Cth.ai shell or of
+a terminal in a Cth.ai VS&nbsp;Code window, else the site's installed copy.
+Only where none of them can be run does every request first
+enter the Cth.ai setup in the background, which adds roughly 5&ndash;15
+seconds per answer; the model list and the note under it say so, and the app
+then offers once at start-up to reopen inside Cth.ai
 (<b class="k">Reopen now</b>, <b class="k">Later</b> or
-<b class="k">Don't ask again</b>).</p>
+<b class="k">Don't ask again</b>). If the command found here fails for a
+reason of its own, the request is repeated the next way by itself, that
+command is not used again in this session, and the readiness line says why.
+If the site has removed the Cth.ai version the app asks for, the app uses the
+site's current one and the readiness line asks you to update the app.</p>
 <p><b>Switch without losing your work.</b> In the slow case the note under the
 model has a <b class="k">Reopen in Cth.ai (faster)&hellip;</b> button. After
 you confirm, a new window opens inside the Cth.ai setup (about a minute; the
 CTH.ai splash shows once) and loads everything from this one: the report and
-all partitions, edits and waivers, the agent's diagnosis, chat, trace,
-findings and fix-plan edits, inputs, settings, layout, model and open tab.
+all partitions, the partitions still queued, edits and waivers, the agent's
+diagnosis, chat, trace,
+findings and fix-plan edits, a question typed but not sent, the compared
+runs, inputs, settings, layout, model, your sign-in and open tab.
 A Tessent Visualizer session you launched stays open and the new window
 re-attaches to it, so right-click &ldquo;Open signal&rdquo; and the agent's
 Tessent tools keep working without relaunching it.
 The old window stays open until the new one is ready, then closes; if the new
 one fails to open, nothing is lost. Undo history is not carried over. The
 agent continues the conversation in a new session that starts from the
-report and the earlier chat, so follow-ups pick up where you left off. While an analysis or agent run is going the button asks you to
+report and the earlier chat, so follow-ups pick up where you left off. While an analysis, a comparison or an agent run is going the button asks you to
 wait for it to finish first.</p>
 <a name="cthai_login"></a>
 <p><b>One-time login (once per user).</b> The free models are paid for by
@@ -1737,13 +1744,17 @@ button sits in the status bar until you act. <b>Later</b> on the banner hides
 it for this session only (the status-bar button stays). Click any of them to
 see <i>what's new</i> and choose:</p>
 <ul>
-<li><b>Update and restart</b> &mdash; downloads the new version (and any new
+<li><b>Update and restart</b> &mdash; saves your work first, then downloads
+the new version (and any new
 Python packages it needs), checks that it starts, then opens it on your work.
-Your reports and partitions, edits and waivers, the agent's diagnosis and
-chat, the open tab, the GitHub token in the Authentication tab and the
+Your reports and partitions, the partitions still queued, edits and waivers,
+the agent's diagnosis and
+chat, a question typed but not sent, the compared runs, the open tab, your
+sign-in (the GitHub token or the API key) and the
 connection to a running Tessent Visualizer session
 are carried over; this window closes once the new one has loaded them. If
-anything fails, this window keeps running and nothing is lost.</li>
+anything fails, this window keeps running and nothing is lost; if the work
+cannot be saved, nothing is downloaded.</li>
 <li><b>Restart now</b> &mdash; shown when the newer version is already on disk
 (for example someone updated a shared copy while your window was open).</li>
 <li><b>Later</b> keeps the status-bar button; <b>Skip this version</b> hides

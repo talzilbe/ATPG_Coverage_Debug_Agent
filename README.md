@@ -514,13 +514,14 @@ offers heavy mode before a local Tessent launch on a small machine.
 the 32 GB threshold.
 
 **Help → Reopen on a Heavier Machine…** saves everything loaded (reports,
-partitions, both compared runs, the agent conversation, the Tessent launch
+partitions and the ones still queued, both compared runs, the agent
+conversation and a question typed but not sent, the Tessent launch
 forms) to the run's workarea or the clone's `.handoffs/` folder (never the
 quota-limited home), then starts the app there through **Netbatch** (memory
 class preselected from the estimate; the old window shows the queue status
 and closes when the new one has loaded the work) or **ssh** to a host you name
-(password-less ssh). The GitHub token travels in a 0600 file that the new
-window deletes on reading. Start the GUI from a VNC/desktop session: an
+(password-less ssh). The GitHub token and an HTTP API key travel in 0600 files
+that the new window deletes on reading. Start the GUI from a VNC/desktop session: an
 ssh-forwarded `localhost` display cannot be reached from another machine.
 Tessent sessions stay on the old machine; relaunch them from the prefilled
 forms.
@@ -643,9 +644,12 @@ the Copilot premium budget) and follows the catalogue: when a newer Gemini is
 added, the agent uses it without an update. Among models of the same version
 the first one listed wins. Pick another model to stay on it. Settings that
 still had the old default `auto` move to it once. Free models need the one-time
-Cth.ai login instead of the GitHub sign-in. When the app was not opened from a
-Cth.ai shell, it offers once at start-up to reopen inside Cth.ai, where the
-free models answer 5-15 seconds faster (**Reopen now**, **Later**, **Don't ask
+Cth.ai login instead of the GitHub sign-in. They answer without delay from any
+window: the app runs the Cth.ai `copilot` command directly (a Cth.ai shell's, a
+Cth.ai VS Code terminal's, or the site's installed copy) and falls back to the
+next way by itself when one fails. Only where none can be run does each request
+enter the Cth.ai setup (5-15 seconds more); the app then offers once at
+start-up to reopen inside Cth.ai (**Reopen now**, **Later**, **Don't ask
 again**). Without the catalogue the default stays `auto`.
 
 ### Steps

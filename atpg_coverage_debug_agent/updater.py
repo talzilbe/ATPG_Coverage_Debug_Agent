@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import RELEASE_FILE, __version__
+from . import RELEASE_FILE, __version__, session
 
 logger = logging.getLogger(__name__)
 
@@ -319,9 +319,8 @@ def apply_update(repo: str = REPO_ROOT, python: str = sys.executable,
 def handoff_dir() -> Path:
     """Private folder for the work handed to the restarted window."""
     user = os.environ.get("USER") or str(os.getuid())
-    path = Path(tempfile.gettempdir()) / f"atpg_update_{user}"
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return path
+    return session.private_dir(
+        Path(tempfile.gettempdir()) / f"atpg_update_{user}")
 
 
 def restart_command(restore: str, python: str = sys.executable,

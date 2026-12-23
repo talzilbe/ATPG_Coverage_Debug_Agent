@@ -1,6 +1,16 @@
 {
-  "version": "0.8.0",
+  "version": "0.8.1",
   "releases": [
+    {
+      "version": "0.8.1",
+      "date": "2026-12-23",
+      "notes": [
+        "Free Cth.ai models now answer without the 5-15 second setup delay from any window (a plain terminal, or a VS Code opened through Cth.ai), and the app no longer suggests 'Reopen in Cth.ai' there. If one way of reaching them fails, the request is repeated another way by itself.",
+        "Update, Reopen in Cth.ai and Reopen on a Heavier Machine also carry over the partitions still queued, a question typed but not sent, and the HTTP API key.",
+        "An update now saves your work before downloading; if the work cannot be saved, nothing is downloaded and the window keeps running.",
+        "A hand-off that fails or is cancelled no longer leaves an empty extra window or old saved copies behind, and a free-model request that hangs in the Cth.ai setup is stopped with a clear message."
+      ]
+    },
     {
       "version": "0.8.0",
       "date": "2026-12-21",

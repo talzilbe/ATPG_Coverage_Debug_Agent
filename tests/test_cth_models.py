@@ -211,10 +211,98 @@ def test_own_cfg_ov_file_wins(tmp_path, monkeypatch, plain_shell):
 def test_login_command_runs_autobots_login_inside_the_setup(
         plain_shell, fake_psetup):
     argv = cth_models.login_argv()
-    assert argv[0] == fake_psetup
+    # A login started from a project shell must not be refused as nested.
+    assert argv[0] == "env" and "CTH_SESSION_ID" in argv
+    assert argv[argv.index(fake_psetup) - 2] == "-u"
     script = open(argv[argv.index("-cmd") + 1]).read()
     assert "autobots login --device-code" in script
     assert fake_psetup in cth_models.login_command_text()
+
+
+# -- routes: a wrapper wherever it is, else the setup ----------------------------
+
+_WRAPPER_OK = (f"#!{sys.executable}\nimport json, os, sys\n# --cth.model\n"
+               "print('Model     : cth.ai:' + sys.argv[2])\nprint()\n"
+               "print(json.dumps({'direct': True,"
+               " 'ward': os.environ.get('WORKAREA', '')}))\n"
+               "print()\nprint('Outside CTH environment, falling back.')\n")
+_WRAPPER_BAD = (f"#!{sys.executable}\nimport sys\n# --cth.model\n"
+                "print('Outside CTH environment, falling back.')\n"
+                "print('Error: llm.json not found at /x/llm.json.')\n"
+                "sys.exit(1)\n")
+
+
+def _site_config(tmp_path, monkeypatch, **extra):
+    cfg = {"setup_command": "", "tool_versions": {"cth.ai": "1.0"},
+           "tool_roots": {"cth.ai": str(tmp_path / "tools")},
+           "fallback_versions": ["stable"], "wrapper_tool": "cth.ai",
+           "wrapper_path": "bin/copilot", "home_env": ["CTH_AI_HOME"]}
+    cfg.update(extra)
+    path = tmp_path / "site.json"
+    path.write_text(json.dumps(cfg))
+    monkeypatch.setenv(cth_models.SITE_CONFIG_ENV, str(path))
+    monkeypatch.delenv(cth_models.WRAPPER_ENV, raising=False)
+    return tmp_path / "tools"
+
+
+def test_a_wrapper_behind_a_plain_copilot_on_path_is_found(tmp_path):
+    first, second = tmp_path / "a", tmp_path / "b"
+    first.mkdir()
+    second.mkdir()
+    _exe(first / "copilot", "#!/bin/sh\necho plain copilot\n")
+    wrapper = _exe(second / "copilot", "#!/bin/sh\n# --cth.model\n")
+    env = {"PATH": f"{first}{os.pathsep}{second}"}
+    assert cth_models.find_wrapper(env) == wrapper
+    assert cth_models.routes(env)[0].kind == cth_models.SHELL
+
+
+def test_the_cthai_home_gives_the_wrapper_when_path_lost_it(tmp_path):
+    home = tmp_path / "cthai"
+    (home / "bin").mkdir(parents=True)
+    wrapper = _exe(home / "bin" / "copilot", "#!/bin/sh\n# --cth.model\n")
+    env = {"PATH": "/usr/bin", "CTH_AI_HOME": str(home)}
+    assert cth_models.find_wrapper(env) == wrapper
+    assert cth_models.routes(env)[0].kind == cth_models.HOME
+
+
+def test_the_sites_installed_wrapper_is_used_from_any_shell(tmp_path,
+                                                            monkeypatch):
+    tools = _site_config(tmp_path, monkeypatch)
+    (tools / "1.0" / "bin").mkdir(parents=True)
+    wrapper = _exe(tools / "1.0" / "bin" / "copilot",
+                   "#!/bin/sh\n# --cth.model\n")
+    env = {"PATH": "/usr/bin"}
+    assert cth_models.find_wrapper(env) == wrapper
+    assert [r.kind for r in cth_models.routes(env)] == [cth_models.SITE]
+    monkeypatch.setenv(cth_models.WRAPPER_ENV, "0")
+    assert cth_models.find_wrapper(env) is None
+    own = _exe(tmp_path / "mine", "#!/bin/sh\n# --cth.model\n")
+    monkeypatch.setenv(cth_models.WRAPPER_ENV, own)
+    assert cth_models.find_wrapper(env) == own
+
+
+def test_a_retired_pinned_version_falls_back_and_says_so(tmp_path,
+                                                         monkeypatch):
+    tools = _site_config(tmp_path, monkeypatch)
+    (tools / "stable" / "bin").mkdir(parents=True)
+    wrapper = _exe(tools / "stable" / "bin" / "copilot",
+                   "#!/bin/sh\n# --cth.model\n")
+    assert cth_models.resolved_versions()[0] == {"cth.ai": "stable"}
+    problem = cth_models.version_problem()
+    assert "cth.ai 1.0 is no longer installed" in problem
+    assert "'stable'" in problem and cth_models.CFG_OV_ENV in problem
+    assert cth_models.find_wrapper({"PATH": ""}) == wrapper
+    assert "cth.ai = stable" in open(cth_models.cfg_ov_file(tmp_path)).read()
+    monkeypatch.setenv(cth_models.CFG_OV_ENV, str(tmp_path / "own.txt"))
+    assert cth_models.version_problem() == ""
+
+
+def test_an_installed_pinned_version_is_left_alone(tmp_path, monkeypatch):
+    tools = _site_config(tmp_path, monkeypatch)
+    (tools / "1.0").mkdir(parents=True)
+    (tools / "stable").mkdir()
+    assert cth_models.resolved_versions() == ({"cth.ai": "1.0"}, [])
+    assert cth_models.version_problem() == ""
 
 
 # -- output filtering and errors -----------------------------------------------
@@ -305,6 +393,110 @@ def test_agent_sees_the_inner_failure_although_psetup_exits_0(
 def test_free_model_counts_as_configured_without_a_cli_path():
     assert AgentConfig(backend="cli", cli_model="cth.ai:x").configured
     assert not AgentConfig(backend="cli", cli_model="gpt-5").configured
+
+
+def test_a_direct_call_answers_cleanly_from_the_private_work_area(
+        plain_shell, fake_psetup, tmp_path, monkeypatch):
+    monkeypatch.setenv(cth_models.WRAPPER_ENV,
+                       _exe(tmp_path / "wrapper", _WRAPPER_OK))
+    monkeypatch.setenv("WORKAREA", "/some/project")
+    chunks = []
+    out = _agent("cth.ai:qwen3.8-27b-bf16")._call_cli(
+        "S", "P", on_chunk=chunks.append)
+    assert json.loads(out) == {"direct": True,
+                               "ward": str(cth_models.ward_dir())}
+    assert "Outside CTH" not in "".join(chunks)
+
+
+def test_a_wrapper_that_cannot_run_a_model_is_followed_by_the_setup(
+        plain_shell, fake_psetup, tmp_path, monkeypatch):
+    bad = _exe(tmp_path / "wrapper", _WRAPPER_BAD)
+    monkeypatch.setenv(cth_models.WRAPPER_ENV, bad)
+    assert cth_models.find_wrapper() == bad
+    chunks = []
+    out = _agent("cth.ai:qwen3.8-27b-bf16")._call_cli(
+        "S", "P", on_chunk=chunks.append)
+    assert json.loads(out)[:2] == ["--cth.model", "qwen3.8-27b-bf16"]
+    # The failed attempt never reaches the streamed answer.
+    assert "llm.json" not in "".join(chunks)
+    assert "llm.json not found" in cth_models.broken_reason()
+    assert cth_models.find_wrapper() is None
+    assert [r.kind for r in cth_models.routes()] == [cth_models.SETUP]
+
+
+@pytest.mark.parametrize("line,error,match", [
+    ("Error: no cached token found at x. Run 'autobots login' first.",
+     cth_models.CthLoginRequired, "one-time login"),
+    ("Error: 429 Too Many Requests", RuntimeError, "busy for you"),
+])
+def test_a_login_or_rate_limit_failure_is_not_tried_another_way(
+        plain_shell, fake_psetup, tmp_path, monkeypatch, line, error, match):
+    monkeypatch.setenv(cth_models.WRAPPER_ENV, _exe(
+        tmp_path / "wrapper", "#!/bin/sh\n# --cth.model\n"
+        f"echo \"{line}\"\nexit 1\n"))
+    calls = tmp_path / "setup_calls"
+    _exe(plain_shell / "copilot", f"#!/bin/sh\ntouch {calls}\necho late\n")
+    with pytest.raises(error, match=match):
+        _agent("cth.ai:qwen3.8-27b-bf16")._call_cli("S", "P")
+    assert not calls.exists() and cth_models.broken_reason() == ""
+
+
+def test_when_every_route_fails_the_last_error_shows_and_nothing_is_marked(
+        plain_shell, fake_psetup, tmp_path, monkeypatch):
+    bad = _exe(tmp_path / "wrapper", _WRAPPER_BAD)
+    monkeypatch.setenv(cth_models.WRAPPER_ENV, bad)
+    _exe(plain_shell / "copilot", "#!/bin/sh\necho boom\nexit 7\n")
+    with pytest.raises(cth_models.FreeRouteError, match="exited 7"):
+        _agent("cth.ai:qwen3.8-27b-bf16")._call_cli("S", "P")
+    assert cth_models.broken_reason() == ""
+    assert cth_models.find_wrapper() == bad
+
+
+def test_a_setup_that_floods_stderr_does_not_block_the_call(
+        plain_shell, tmp_path, monkeypatch):
+    monkeypatch.setattr(cth_models, "SETUP_COMMAND", _exe(
+        tmp_path / "cth_psetup",
+        f"#!{sys.executable}\nimport subprocess, sys\n"
+        "sys.stderr.write('[INFO ] noise\\n' * 40000)\nsys.stderr.flush()\n"
+        "subprocess.call([sys.argv[sys.argv.index('-cmd') + 1]])\n"))
+    out = _agent("cth.ai:qwen3.8-27b-bf16")._call_cli("S", "P")
+    assert json.loads(out)[0] == "--cth.model"
+
+
+def test_a_setup_that_never_starts_the_call_is_stopped(
+        plain_shell, tmp_path, monkeypatch):
+    monkeypatch.setattr(cth_models, "SETUP_COMMAND", _exe(
+        tmp_path / "cth_psetup",
+        "#!/bin/sh\necho '[INFO ] waiting for a licence' >&2\nexec sleep 60\n"))
+    monkeypatch.setattr(cth_models, "SETUP_START_TIMEOUT_S", 1)
+    with pytest.raises(cth_models.FreeRouteError) as err:
+        _agent("cth.ai:qwen3.8-27b-bf16")._call_cli("S", "P")
+    assert "did not start the model call" in str(err.value)
+    assert "waiting for a licence" in str(err.value)
+
+
+def test_a_missing_setup_command_is_named(plain_shell, tmp_path, monkeypatch):
+    monkeypatch.setattr(cth_models, "SETUP_COMMAND", str(tmp_path / "gone"))
+    with pytest.raises(cth_models.CthUnavailable, match="does not exist"):
+        _agent("cth.ai:qwen3.8-27b-bf16")._call_cli("S", "P")
+
+
+def test_a_private_folder_is_never_a_link_or_someone_elses(tmp_path,
+                                                          monkeypatch):
+    from atpg_coverage_debug_agent import session
+    mine = session.private_dir(tmp_path / "mine")
+    assert oct(mine.stat().st_mode & 0o777) == "0o700"
+    os.chmod(mine, 0o755)
+    session.private_dir(mine)
+    assert oct(mine.stat().st_mode & 0o777) == "0o700"
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(PermissionError):
+        session.private_dir(tmp_path / "link")
+    uid = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: uid + 1)
+    with pytest.raises(PermissionError):
+        session.private_dir(mine)
 
 
 def test_agent_runs_the_newest_gemini(plain_shell, fake_psetup, catalog):
@@ -637,3 +829,21 @@ def test_cthai_hint_buttons(panel, monkeypatch, button, reopen, skip):
     assert panel.ask_reopen_in_cthai() is reopen
     assert panel.export_settings()["skip_cthai_hint"] is skip
     assert panel.should_suggest_cthai() is not skip
+
+
+def test_the_panel_follows_a_wrapper_that_stopped_working(panel):
+    panel._cth_wrapper = "/cth/copilot"
+    panel._fill_model_combo(cth_models.NEWEST_GEMINI)
+    panel._update_model_note()
+    assert "slower" not in _items(panel)[0]
+    assert panel.readiness_items()[0][2] == "direct (no setup delay)"
+    assert panel.cthai_reopen_btn.isHidden()
+    cth_models.mark_broken("/cth/copilot", "Error: llm.json not found")
+    panel._stop_busy()      # what the end of every run and chat turn calls
+    assert panel._cth_wrapper is None
+    assert "slower" in _items(panel)[0]
+    detail = panel.readiness_items()[0][2]
+    assert "entered per request" in detail and "llm.json not found" in detail
+    assert "did not work" in panel.cli_model_note.text()
+    assert not panel.cthai_reopen_btn.isHidden()
+    assert panel.cli_model_selection() == cth_models.NEWEST_GEMINI

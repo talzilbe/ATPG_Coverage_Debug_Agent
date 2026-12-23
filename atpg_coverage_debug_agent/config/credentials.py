@@ -41,6 +41,9 @@ _KEY = "github_token"
 HANDOFF_ENV = "ATPG_HANDOFF_GITHUB_TOKEN"
 #: Path of a 0600 file holding the token (reopen on another machine).
 HANDOFF_FILE_ENV = "ATPG_HANDOFF_TOKEN_FILE"
+#: The same two for the HTTP endpoint's API key, which is never stored.
+HANDOFF_API_KEY_ENV = "ATPG_HANDOFF_API_KEY"
+HANDOFF_API_KEY_FILE_ENV = "ATPG_HANDOFF_API_KEY_FILE"
 
 
 def _home_dir() -> Path:
@@ -210,14 +213,31 @@ def clear_github_token(path: Optional[Path] = None) -> None:
         logger.warning("Could not remove %s: %s", cred_path, exc)
 
 
-def handoff_env(env: dict, token: str) -> dict:
-    """Put *token* into *env* for the window that takes over this one."""
-    token = (token or "").strip()
-    if token:
-        env[HANDOFF_ENV] = token
-    else:
-        env.pop(HANDOFF_ENV, None)
+def handoff_env(env: dict, token: str, api_key: str = "") -> dict:
+    """Put *token* and *api_key* into *env* for the window that takes over."""
+    for name, value in ((HANDOFF_ENV, token), (HANDOFF_API_KEY_ENV, api_key)):
+        value = (value or "").strip()
+        if value:
+            env[name] = value
+        else:
+            env.pop(name, None)
     return env
+
+
+def _take(env_name: str, file_env_name: str) -> str:
+    value = (os.environ.pop(env_name, "") or "").strip()
+    path = os.environ.pop(file_env_name, "") or ""
+    if path:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                value = value or handle.read().strip()
+        except OSError:
+            pass
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    return value
 
 
 def take_handoff_token() -> str:
@@ -227,16 +247,9 @@ def take_handoff_token() -> str:
     a terminal, Tessent) inherits it.  A token handed over in a file (a
     reopen on another machine) is read once and the file deleted.
     """
-    token = (os.environ.pop(HANDOFF_ENV, "") or "").strip()
-    path = os.environ.pop(HANDOFF_FILE_ENV, "") or ""
-    if path:
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                token = token or handle.read().strip()
-        except OSError:
-            pass
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-    return token
+    return _take(HANDOFF_ENV, HANDOFF_FILE_ENV)
+
+
+def take_handoff_api_key() -> str:
+    """The HTTP API key the previous window handed over, or ""."""
+    return _take(HANDOFF_API_KEY_ENV, HANDOFF_API_KEY_FILE_ENV)

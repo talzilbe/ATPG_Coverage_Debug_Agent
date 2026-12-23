@@ -2159,18 +2159,26 @@ class MainWindow(QMainWindow):
         if constraints and not os.path.isfile(constraints):
             self._error("The constraint path is set but the file does not exist.")
             return
-        base = _design_name(netlist) or f"partition_{len(self._queued) + 1}"
-        name = self._unique_partition_name(base)
-        self._queued.append(
-            PartitionInputs(name, AnalysisInputs(
-                netlist, faults, constraints,
-                fault_model=self.fault_model_choice())))
-        self.partition_list.addItem(
-            f"{name}  —  {os.path.basename(netlist)} / {os.path.basename(faults)}")
+        name = self._queue_partition(netlist, faults, constraints,
+                                     self.fault_model_choice())
         self.statusBar().showMessage(
             f"Queued partition '{name}'. Set the next partition's files and "
             f"click 'Add Partition' again, or click 'Analyze' to run all "
             f"{len(self._queued)}.")
+
+    def _queue_partition(self, netlist: str, faults: str,
+                         constraints: Optional[str],
+                         fault_model: Optional[str] = None,
+                         name: str = "") -> str:
+        base = (name or _design_name(netlist)
+                or f"partition_{len(self._queued) + 1}")
+        name = self._unique_partition_name(base)
+        self._queued.append(
+            PartitionInputs(name, AnalysisInputs(
+                netlist, faults, constraints, fault_model=fault_model)))
+        self.partition_list.addItem(
+            f"{name}  —  {os.path.basename(netlist)} / {os.path.basename(faults)}")
+        return name
 
     def on_remove_partition(self) -> None:
         row = self.partition_list.currentRow()
@@ -4192,6 +4200,8 @@ class MainWindow(QMainWindow):
         self._update_check: Optional[updater.UpdateCheck] = None
         self._update_checking = False
         self._update_progress: Optional[QProgressDialog] = None
+        #: The work saved before the download, to open on the new version.
+        self._update_handoff: Optional[dict] = None
         #: Tests run checks and updates on the GUI thread.
         self._update_sync = False
         self._update_relay = _UpdateRelay(self)
@@ -4286,6 +4296,7 @@ class MainWindow(QMainWindow):
     def _work_running(self) -> bool:
         return ((self._thread is not None and self._thread.isRunning())
                 or self.agent_panel.is_busy()
+                or self.compare_panel.is_busy()
                 or getattr(self, "_reopen_state", None) is not None)
 
     def run_update_action(self, action: str) -> None:
@@ -4293,8 +4304,8 @@ class MainWindow(QMainWindow):
         if action in ("update", "restart") and self._work_running():
             QMessageBox.information(
                 self, "Update",
-                "An analysis or agent run is still going. Wait for it to "
-                "finish (or stop it), then try again.")
+                "An analysis, comparison or agent run is still going. Wait "
+                "for it to finish (or stop it), then try again.")
             return
         if action == "update":
             self._start_update()
@@ -4320,6 +4331,12 @@ class MainWindow(QMainWindow):
             return updater.UpdateResult(False, f"{type(exc).__name__}: {exc}")
 
     def _start_update(self) -> None:
+        # Saved before the download: if the work cannot be saved, the files
+        # on disk stay the version this window is running.
+        prepared = self._prepare_handoff("update")
+        if prepared is None:
+            return
+        self._update_handoff = prepared
         dialog = QProgressDialog("Downloading the update…", "", 0, 0, self)
         dialog.setCancelButton(None)
         dialog.setWindowTitle("Update")
@@ -4345,7 +4362,10 @@ class MainWindow(QMainWindow):
         if self._update_progress is not None:
             self._update_progress.close()
             self._update_progress = None
+        prepared, self._update_handoff = self._update_handoff, None
         if not result.ok:
+            if prepared is not None:
+                reopen.discard(prepared["manifest"])
             self._error(result.message
                         + (f"\n\n{result.details}" if result.details else "")
                         + "\n\nThis window keeps running the version it "
@@ -4355,7 +4375,10 @@ class MainWindow(QMainWindow):
         if result.details:
             logger.warning("Update notes: %s", result.details)
         # Old code is still in memory; open the new version right away.
-        self._start_handoff("update")
+        if prepared is not None:
+            self._launch_handoff(prepared)
+        else:
+            self._start_handoff("update")
 
     # ------------------------------------------------------------------
     # Reopen inside Cth.ai (free models without the per-call setup)
@@ -4534,13 +4557,11 @@ class MainWindow(QMainWindow):
 
     def open_reopen_dialog(self) -> None:
         """Ask where to reopen, then hand the work over to that machine."""
-        if ((self._thread is not None and self._thread.isRunning())
-                or self.agent_panel.is_busy()
-                or getattr(self, "_reopen_state", None) is not None):
+        if self._work_running():
             QMessageBox.information(
                 self, "Reopen on a heavier machine",
-                "Wait for the running analysis or agent turn to finish (or "
-                "stop it) first, so nothing is lost.")
+                "Wait for the running analysis, comparison or agent turn to "
+                "finish (or stop it) first, so nothing is lost.")
             return
         from .reopen_dialog import ReopenDialog
         dialog = ReopenDialog(self, machine.probe(), self._work_estimate(),
@@ -4557,12 +4578,11 @@ class MainWindow(QMainWindow):
         self._start_handoff("heavy", target)
 
     def on_reopen_in_cthai(self) -> None:
-        if ((self._thread is not None and self._thread.isRunning())
-                or self.agent_panel.is_busy()):
+        if self._work_running():
             QMessageBox.information(
                 self, "Reopen in Cth.ai",
-                "An analysis or agent run is still going. Wait for it to "
-                "finish (or stop it), then try again.")
+                "An analysis, comparison or agent run is still going. Wait "
+                "for it to finish (or stop it), then try again.")
             return
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Warning)
@@ -4574,10 +4594,13 @@ class MainWindow(QMainWindow):
             "minute and shows the CTH.ai splash screen once. This window "
             "stays open until the new one has loaded your work, then it "
             "closes.\n\n"
-            "Carried over: the report and all partitions, your edits and "
+            "Carried over: the report and all partitions, the partitions "
+            "still queued, your edits and "
             "waivers, the agent's diagnosis, chat, trace, findings and "
-            "fix-plan edits, the input files, settings, window layout, the "
-            "selected model, the open tab, and the connection to a running "
+            "fix-plan edits, a question typed but not sent, the compared "
+            "runs, the input files, settings, window layout, the "
+            "selected model, your sign-in, the open tab, and the connection "
+            "to a running "
             "Tessent Visualizer session (it stays open).\n\n"
             "Not carried over: undo history. The agent continues the "
             "conversation in a new session with the earlier chat as "
@@ -4600,24 +4623,42 @@ class MainWindow(QMainWindow):
             self._start_reopen()
         return True
 
+    def _handoff_queue(self) -> List[dict]:
+        return [{"name": p.name, "netlist": p.inputs.netlist_path,
+                 "faults": p.inputs.faults_path,
+                 "constraints": p.inputs.constraints_path or "",
+                 "fault_model": p.inputs.fault_model or ""}
+                for p in self._queued]
+
     def _start_handoff(self, reason: str,
                        target: Optional[dict] = None) -> None:
         """Open a new window on the saved work; this one closes once it has
         loaded. *reason* is "cthai" (inside the Cth.ai setup), "update", or
         "heavy" (on another machine, *target* from the reopen dialog)."""
+        prepared = self._prepare_handoff(reason, target)
+        if prepared is not None:
+            self._launch_handoff(prepared)
+
+    def _prepare_handoff(self, reason: str,
+                         target: Optional[dict] = None) -> Optional[dict]:
+        """Save the open work and build the new window's command, without
+        starting it. None, after telling the user, when that failed; then
+        nothing is left behind and this window carries on."""
         text = _HANDOFF_TEXT[reason]
-        if self._report is not None:
-            self._report.investigation = (
-                self.agent_panel.export_investigation())
-        self.save_layout()
-        self._save_settings()
-        # The GitHub token is never written into the snapshot; it travels to
-        # the new process in memory (and into the store when remembered).
-        # Another machine cannot inherit memory: there it is a 0600 file.
-        token = self.agent_panel.handoff_token()
         manifest = None
         job = None
         try:
+            if self._report is not None:
+                self._report.investigation = (
+                    self.agent_panel.export_investigation())
+            self.save_layout()
+            self._save_settings()
+            # The GitHub token and the API key are never written into the
+            # snapshot; they travel to the new process in memory (the token
+            # also into the store when remembered). Another machine cannot
+            # inherit memory: there each is a 0600 file.
+            token = self.agent_panel.handoff_token()
+            api_key = self.agent_panel.handoff_api_key()
             if reason == "heavy":
                 ward = Path((target or {}).get("folder") or "")
                 if not str(ward):
@@ -4632,7 +4673,10 @@ class MainWindow(QMainWindow):
                 visualizer=self.visualizer_panel.export_live_session(),
                 reason=reason, compare=self.compare_panel.export_state(),
                 vis_forms=self.visualizer_panel.export_launch_forms(),
-                token=token if reason == "heavy" else "")
+                token=token if reason == "heavy" else "",
+                queue=self._handoff_queue(),
+                chat_draft=self.agent_panel.chat_draft(),
+                api_key=api_key if reason == "heavy" else "")
             cwd = None
             if reason == "heavy":
                 folder = manifest.parent
@@ -4640,6 +4684,9 @@ class MainWindow(QMainWindow):
                 if token:
                     extra[credentials.HANDOFF_FILE_ENV] = str(
                         folder / reopen.TOKEN_FILE)
+                if api_key:
+                    extra[credentials.HANDOFF_API_KEY_FILE_ENV] = str(
+                        folder / reopen.API_KEY_FILE)
                 script = relocate.write_reopen_script(
                     str(folder), str(manifest), sys.executable, _REPO_ROOT,
                     environ=extra)
@@ -4663,20 +4710,38 @@ class MainWindow(QMainWindow):
                 argv = cth_models.reopen_argv(
                     str(manifest), sys.executable, _REPO_ROOT,
                     os.environ.get("COPILOT_HOME", ""))
-                env = dict(os.environ)
+                env = cth_models.route_env(dict(os.environ),
+                                           cth_models.Route(cth_models.SETUP))
             if reason != "heavy":
-                credentials.handoff_env(env, token)
+                credentials.handoff_env(env, token, api_key)
                 log_path = ward / "reopen.log"
-            with open(log_path, "wb") as log:
-                proc = subprocess.Popen(
-                    argv, stdin=subprocess.DEVNULL, stdout=log,
-                    stderr=subprocess.STDOUT, start_new_session=True,
-                    env=env, cwd=cwd)
-        except (OSError, ValueError, LaunchInputError) as exc:
+        except Exception as exc:  # noqa: BLE001 - this window must carry on
+            logger.exception("Could not prepare the hand-off (%s)", reason)
             if manifest is not None:
                 reopen.discard(manifest)
-            self._error(f"{text['start_failed']}:\n{exc}")
-            return
+            self._error(f"{text['start_failed']}:\n{exc}\n\n"
+                        "Nothing was lost: keep working here.")
+            return None
+        return {"reason": reason, "text": text, "manifest": manifest,
+                "argv": argv, "env": env, "cwd": cwd, "log_path": log_path,
+                "job": job}
+
+    def _launch_handoff(self, prepared: dict) -> bool:
+        """Start the new window on a prepared snapshot and wait for it."""
+        text = prepared["text"]
+        manifest = prepared["manifest"]
+        log_path = prepared["log_path"]
+        try:
+            with open(log_path, "wb") as log:
+                proc = subprocess.Popen(
+                    prepared["argv"], stdin=subprocess.DEVNULL, stdout=log,
+                    stderr=subprocess.STDOUT, start_new_session=True,
+                    env=prepared["env"], cwd=prepared["cwd"])
+        except (OSError, ValueError) as exc:
+            reopen.discard(manifest)
+            self._error(f"{text['start_failed']}:\n{exc}\n\n"
+                        "Nothing was lost: keep working here.")
+            return False
         dialog = QProgressDialog(text["opening"], "Cancel", 0, 0, self)
         dialog.setWindowTitle(text["title"])
         dialog.setWindowModality(Qt.WindowModal)
@@ -4688,11 +4753,12 @@ class MainWindow(QMainWindow):
         self._reopen_state = {"proc": proc, "manifest": manifest,
                               "log": log_path, "dialog": dialog,
                               "timer": timer, "start": time.monotonic(),
-                              "text": text, "job": job}
+                              "text": text, "job": prepared["job"]}
         dialog.canceled.connect(self._cancel_reopen)
         timer.timeout.connect(self._poll_reopen)
         timer.start()
         dialog.show()
+        return True
 
     def _end_reopen(self) -> Optional[dict]:
         st = getattr(self, "_reopen_state", None)
@@ -4834,7 +4900,13 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.close)
             return False
         reopen.note(f"restored in {time.monotonic() - t0:.1f}s")
-        reopen.mark_ready(manifest)
+        if not reopen.mark_ready(manifest):
+            # It cancelled or timed out, removed the snapshot and stays open.
+            reopen.note("the previous window is no longer waiting")
+            self.notify("Your work is loaded here, but the previous window "
+                        "stopped waiting and is still open. Close the one "
+                        "you do not need.", "warn", msec=20000)
+            return True
         if snap.get("reason") == "update":
             self.notify(f"Updated to version {__version__}.", "ok",
                         action="What's new", callback=self.show_update_dialog,
@@ -4871,6 +4943,17 @@ class MainWindow(QMainWindow):
                 self._base_report = parts[0]["base_report"]
                 self._apply_report(parts[0]["report"])
             self._after_new_report()
+        for entry in snap.get("queue") or []:
+            if entry.get("netlist") and entry.get("faults"):
+                self._queue_partition(
+                    str(entry["netlist"]), str(entry["faults"]),
+                    str(entry.get("constraints") or "") or None,
+                    str(entry.get("fault_model") or "") or None,
+                    str(entry.get("name") or ""))
+        if snap.get("queue"):
+            reopen.note(f"restored {len(self._queued)} queued partition(s)")
+        if snap.get("chat_draft"):
+            self.agent_panel.set_chat_draft(snap["chat_draft"])
         if snap.get("vis_forms"):
             self.visualizer_panel.restore_launch_forms(snap["vis_forms"])
         if snap.get("compare"):
@@ -4888,11 +4971,28 @@ class MainWindow(QMainWindow):
             self._switch_to_tab({"AI Debug Agent": "Agent Smith"}.get(
                 snap["tab"], snap["tab"]))
 
+    def sweep_handoffs(self, keep: Optional[str] = None) -> None:
+        """Remove snapshot folders that a crashed hand-off left behind."""
+        try:
+            parents = [updater.handoff_dir(), cth_models.ward_dir(),
+                       *self._snapshot_parents()]
+            folder = (self._settings.reopen_target or {}).get("folder")
+            if folder:
+                parents.append(folder)
+            reopen.sweep(parents, keep=keep)
+        except Exception:  # noqa: BLE001 - housekeeping must never matter
+            logger.exception("Could not clean up old hand-off folders")
+
     def _error(self, message: str) -> None:
         QMessageBox.critical(self, "Error", message)
 
 
 def run(restore: Optional[str] = None) -> int:
+    if restore and not os.path.isfile(restore):
+        # The window that asked for this one cancelled or gave up meanwhile.
+        reopen.note("the saved work is gone (the hand-off was cancelled); "
+                    "not opening a window")
+        return 0
     app = QApplication.instance() or QApplication([])
     # The whole UI is English text; never mirror it because of an RTL locale.
     app.setLayoutDirection(Qt.LeftToRight)
@@ -4913,4 +5013,5 @@ def run(restore: Optional[str] = None) -> int:
         QTimer.singleShot(1500, window.suggest_cthai)
     QTimer.singleShot(800, window.auto_check_sign_in)
     QTimer.singleShot(2500, window.check_machine_at_startup)
+    QTimer.singleShot(6000, partial(window.sweep_handoffs, restore))
     return app.exec()

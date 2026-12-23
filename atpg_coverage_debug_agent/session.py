@@ -25,8 +25,10 @@ import itertools
 import logging
 import os
 import shutil
+import stat
 import tempfile
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -81,6 +83,29 @@ def session_dir(design: Optional[str] = None,
     root = os.path.join(tempfile.gettempdir(), ROOT_NAME)
     path = os.path.join(root, f"{safe_name(design)}_{run_id or new_run_id()}")
     os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def private_dir(path) -> Path:
+    """Create *path* for this user only and return it.
+
+    A folder in a shared temp directory that another user made first, or a
+    link put in its place, is refused: scripts written there are executed.
+    """
+    path = Path(path)
+    os.makedirs(path.parent, exist_ok=True)
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    info = os.lstat(path)
+    if (stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.getuid()):
+        raise PermissionError(
+            f"{path} is not a folder owned by you, so it is not used. "
+            "Remove it, or set TMPDIR to a folder of your own.")
+    if info.st_mode & 0o077:
+        os.chmod(path, 0o700)
     return path
 
 

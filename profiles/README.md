@@ -129,10 +129,21 @@ lives in a sub-folder so the launch-profile loader never reads it. Point
 
 | Field | Meaning |
 | --- | --- |
-| `setup_command` | The Cth setup command entered when the GUI was not started from a Cth.ai shell. |
+| `setup_command` | The Cth setup command entered when no Cth.ai `copilot` command can be run directly. |
 | `command_flag` | How the setup runs the call. `-cmd` (default) exits afterwards; `-x` would leave a Cth.ai shell behind, and that shell opens a VS Code window on every call. |
 | `catalog` | The shared Cth.ai model catalogue. Only model ids, names and login scopes are read from it, never its provider keys. |
 | `tool_versions` | `[toolversion]` pins written into the `-cfg_ov` file; they must provide `copilot --cth.model`. `$ATPG_CTHAI_CFG_OV` replaces the whole file. |
+| `tool_roots` | Where each pinned tool is installed (`<root>/<version>`). Used to notice a pinned version the site has removed. |
+| `fallback_versions` | Version names tried, in order, when a pinned version is no longer installed. |
+| `wrapper_tool`, `wrapper_path` | The tool and the path inside it of the Cth.ai `copilot` command. When `<root>/<version>/<wrapper_path>` exists it is run directly from any shell, so a request does not enter the setup. `$ATPG_CTHAI_WRAPPER` names another copy, or `0` switches this off. |
+| `wrapper_noise` | Line beginnings that command prints about itself; removed from answers. |
+| `home_env` | Variables a Cth.ai shell sets to its installation; `<value>/bin/copilot` is used when `PATH` no longer has it (a terminal of a Cth.ai VS Code window). |
+| `workarea_env` | Variables that command reads its work area from. A direct call points them at the app's private folder, so nothing is written into your home or project. |
+| `session_env` | Variables that mark an active Cth setup. They are removed for a call that enters the setup, which refuses to start inside another one. |
+
+A request tries, in order: a Cth.ai `copilot` on `PATH`, the one under
+`home_env`, the site's installed copy, then the setup. One that fails while a
+later one answers is not used again in that session.
 
 When the setup command or the catalogue is missing on a host, the free group is
 not shown.

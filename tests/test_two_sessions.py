@@ -669,6 +669,20 @@ def test_the_token_file_is_read_once_and_deleted(tmp_path, monkeypatch):
     assert credentials.HANDOFF_FILE_ENV not in os.environ
 
 
+def test_the_api_key_reaches_another_machine_in_its_own_private_file(
+        tmp_path, monkeypatch):
+    manifest = reopen.write_snapshot(tmp_path / "parent", [], 0, None, None,
+                                     "", reason="heavy", api_key="sk-live")
+    key = manifest.parent / reopen.API_KEY_FILE
+    assert key.read_text() == "sk-live"
+    assert oct(key.stat().st_mode & 0o777) == "0o600"
+    assert "sk-live" not in manifest.read_text()
+    monkeypatch.setenv(credentials.HANDOFF_API_KEY_FILE_ENV, str(key))
+    assert credentials.take_handoff_api_key() == "sk-live"
+    assert not key.exists()
+    assert credentials.HANDOFF_API_KEY_FILE_ENV not in os.environ
+
+
 def test_netbatch_and_ssh_commands(tmp_path):
     argv = relocate.netbatch_argv("/x/reopen_remote.csh", 128, 4)
     assert argv[:2] == ["nbjob", "run"]

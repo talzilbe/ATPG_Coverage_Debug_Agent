@@ -28,6 +28,11 @@ def _isolated_user_profile_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("ATPG_INPUT_DISCOVERY", "0")
     # The shared Cth.ai catalogue would add the free models to every panel.
     monkeypatch.setenv("ATPG_CTHAI_CATALOG", str(tmp_path / "no_cthai.json"))
+    # The site's installed Cth.ai command would send test prompts to a model.
+    monkeypatch.setenv("ATPG_CTHAI_WRAPPER", "0")
+    monkeypatch.delenv("CTH_AI_HOME", raising=False)
+    from atpg_coverage_debug_agent.agent import cth_models
+    cth_models.reset_broken()
     # Every MainWindow would otherwise ask GitHub for a newer version.
     monkeypatch.setenv("ATPG_UPDATE_CHECK", "0")
     # The test host's memory must not pop warnings in GUI tests.
@@ -38,8 +43,10 @@ def _isolated_user_profile_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(credentials, "_DEFAULT_CREDENTIALS_FILE",
                         tmp_path / "creds" / "credentials.json")
     monkeypatch.setattr(credentials, "_keyring", lambda: None)
-    monkeypatch.delenv(credentials.HANDOFF_ENV, raising=False)
-    monkeypatch.delenv(credentials.HANDOFF_FILE_ENV, raising=False)
+    for name in (credentials.HANDOFF_ENV, credentials.HANDOFF_FILE_ENV,
+                 credentials.HANDOFF_API_KEY_ENV,
+                 credentials.HANDOFF_API_KEY_FILE_ENV):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

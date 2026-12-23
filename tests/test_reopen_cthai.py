@@ -421,3 +421,156 @@ def test_a_session_without_its_token_is_not_reattached(window, tmp_path,
                                      demo_report, "", visualizer=vis)
     assert window.restore_snapshot(str(manifest))
     assert window.visualizer_panel.agent_target() is None
+
+
+# -- a hand-off that goes wrong never costs the work -----------------------------
+
+def test_work_that_cannot_be_saved_keeps_the_window_and_leaves_nothing(
+        window, monkeypatch, demo_report, ward):
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk exploded")     # not an OSError on purpose
+    monkeypatch.setattr(reopen, "save_report", boom)
+    _show(window, demo_report)
+    window._start_reopen()
+    assert getattr(window, "_reopen_state", None) is None
+    assert not window.closed
+    assert "disk exploded" in window.errors[0]
+    assert "Nothing was lost" in window.errors[0]
+    assert not list(ward.glob("reopen_*"))
+
+
+def test_the_snapshot_holds_reports_only(tmp_path, demo_report):
+    manifest = reopen.write_snapshot(tmp_path, [], -1, demo_report,
+                                     demo_report, "")
+    assert sorted(p.name for p in manifest.parent.iterdir()) == [
+        reopen.MANIFEST, "report_0.json"]
+
+
+def test_queued_partitions_and_an_unsent_question_are_carried_over(
+        window, demo_report):
+    netlist, faults, constraints = mw._demo_inputs()
+    _show(window, demo_report)
+    window._queue_partition(netlist, faults, constraints, "transition")
+    window._queue_partition(netlist, faults, None)
+    names = [p.name for p in window._queued]
+    window.agent_panel.set_chat_draft("what about AU.TC?")
+    prepared = window._prepare_handoff("cthai")
+    assert prepared is not None and not window.errors
+    window.on_clear_partitions()
+    window.agent_panel.set_chat_draft("")
+    assert window.restore_snapshot(str(prepared["manifest"]))
+    assert [p.name for p in window._queued] == names
+    assert window.partition_list.count() == 2
+    first, second = (p.inputs for p in window._queued)
+    assert (first.netlist_path, first.faults_path, first.constraints_path,
+            first.fault_model) == (netlist, faults, constraints, "transition")
+    assert second.constraints_path is None and second.fault_model is None
+    assert window.agent_panel.chat_draft() == "what about AU.TC?"
+
+
+def test_the_api_key_travels_in_memory_and_is_taken_once(
+        window, tmp_path, monkeypatch, demo_report):
+    from atpg_coverage_debug_agent.config import credentials
+    _show(window, demo_report)
+    seen = tmp_path / "seen.json"
+    fake_py = _exe(
+        tmp_path / "py",
+        f"#!{sys.executable}\nimport glob, json, os, sys\n"
+        "m = sys.argv[sys.argv.index('--restore') + 1]\n"
+        "d = os.path.dirname(m)\n"
+        "on_disk = any('sk-live' in open(f, errors='replace').read()\n"
+        "              for f in glob.glob(os.path.join(d, '*'))"
+        " if os.path.isfile(f))\n"
+        f"open({str(seen)!r}, 'w').write(json.dumps([os.environ.get("
+        f"{credentials.HANDOFF_API_KEY_ENV!r}), on_disk]))\n"
+        "open(os.path.join(d, 'ready'), 'w').close()\n")
+    monkeypatch.setattr(sys, "executable", fake_py)
+    window.agent_panel.api_key_edit.setText("sk-live")
+    window._start_reopen()
+    _wait(window)
+    assert window.closed == [True] and not window.errors
+    assert json.loads(seen.read_text()) == ["sk-live", False]
+    # The new window's panel takes it and leaves nothing for its children.
+    monkeypatch.setenv(credentials.HANDOFF_API_KEY_ENV, "sk-live")
+    panel = AgentPanel()
+    try:
+        assert panel.api_key_edit.text() == "sk-live"
+        assert credentials.HANDOFF_API_KEY_ENV not in os.environ
+    finally:
+        panel.shutdown()
+
+
+def test_a_new_window_whose_snapshot_is_gone_does_not_open(tmp_path):
+    assert mw.run(str(tmp_path / "reopen_x" / reopen.MANIFEST)) == 0
+
+
+def test_a_previous_window_that_stopped_waiting_is_told_to_the_user(
+        window, tmp_path, monkeypatch, demo_report):
+    manifest = reopen.write_snapshot(tmp_path, [], -1, demo_report,
+                                     demo_report, "")
+    real = window._restore_work
+
+    def restore_then_lose_the_folder(snap):
+        real(snap)
+        reopen.discard(manifest)    # the old window cancelled meanwhile
+    monkeypatch.setattr(window, "_restore_work", restore_then_lose_the_folder)
+    assert window.restore_snapshot(str(manifest))
+    assert window._report is not None and not window.closed
+    assert "stopped waiting" in window.toast.label.text()
+    assert not manifest.parent.exists(), "no marker recreates the folder"
+    assert reopen.mark_failed(str(manifest), "x") is False
+    assert reopen.mark_started(str(manifest)) is False
+
+
+def test_old_snapshot_folders_are_swept_but_nothing_else(tmp_path):
+    old = time.time() - reopen.STALE_AFTER_S - 60
+
+    def folder(name, aged=True):
+        path = tmp_path / name
+        path.mkdir()
+        (path / reopen.MANIFEST).write_text("{}")
+        if aged:
+            os.utime(path, (old, old))
+        return path
+    stale = folder("reopen_stale")
+    fresh = folder("reopen_fresh", aged=False)
+    in_use = folder("reopen_in_use")
+    other = folder("something_else")
+    target = folder("target")
+    link = tmp_path / "reopen_link"
+    link.symlink_to(target)
+    removed = reopen.sweep([tmp_path, tmp_path / "missing"],
+                           keep=str(in_use / reopen.MANIFEST))
+    assert removed == [str(stale)] and not stale.exists()
+    assert all(p.exists() for p in (fresh, in_use, other, target, link))
+
+
+def test_a_running_comparison_blocks_the_reopen(window, monkeypatch):
+    shown, started = [], []
+    monkeypatch.setattr(window.compare_panel, "is_busy", lambda: True)
+    monkeypatch.setattr(mw.QMessageBox, "information",
+                        lambda *a: shown.append(a[2]))
+    monkeypatch.setattr(window, "_start_reopen", lambda: started.append(1))
+    window.on_reopen_in_cthai()
+    window.run_update_action("restart")
+    assert len(shown) == 2 and all("comparison" in s for s in shown)
+    assert not started
+
+
+def test_reopen_from_a_project_shell_enters_the_setup_cleanly(
+        window, tmp_path, monkeypatch, demo_report):
+    """The setup refuses to start inside another one, so its markers go."""
+    seen = tmp_path / "seen.txt"
+    fake_py = _exe(tmp_path / "py",
+                   f"#!{sys.executable}\nimport os, sys\n"
+                   "m = sys.argv[sys.argv.index('--restore') + 1]\n"
+                   f"open({str(seen)!r}, 'w').write("
+                   "os.environ.get('CTH_SESSION_ID', 'cleared'))\n"
+                   "open(os.path.join(os.path.dirname(m), 'ready'), 'w')"
+                   ".close()\n")
+    monkeypatch.setattr(sys, "executable", fake_py)
+    monkeypatch.setenv("CTH_SESSION_ID", "project_setup_1")
+    _show(window, demo_report)
+    window._start_reopen()
+    _wait(window)
+    assert window.closed == [True] and seen.read_text() == "cleared"

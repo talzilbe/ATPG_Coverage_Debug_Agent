@@ -1938,47 +1938,83 @@ class DebugAgent:
         if self.config.cli_token.strip():
             env["COPILOT_GITHUB_TOKEN"] = self.config.cli_token.strip()
 
-        scratch = tempfile.mkdtemp(prefix="atpg_cop_")
-        prompt_file = None
-        if len(prompt.encode("utf-8")) > ARG_PROMPT_LIMIT:
-            prompt_file = os.path.join(scratch, "prompt.txt")
-            with open(prompt_file, "w", encoding="utf-8") as fh:
-                fh.write(prompt)
-        args = ([] if prompt_file else ["-p", prompt]) + [
-            "-s", "--no-color", "--allow-all-tools",
-            "--log-level", "error", "-C", scratch,
-        ]
-        if resume and session_id:
-            args += ["--resume", session_id]
-        elif session_id:
-            args += ["--session-id", session_id]
-        if (free_id is None and self.config.cli_model.strip()
-                and not cth_models.is_newest_gemini(self.config.cli_model)):
-            args += ["--model", self.config.cli_model.strip()]
-        if extra_args:
-            args += list(extra_args)
-
-        out_filter = None
-        stdin_path = prompt_file
-        if free_id is None:
-            cmd = [exe] + args
-        else:
-            # The wrapper picks its own COPILOT_HOME and authenticates with
-            # the Autobots token, so the GitHub settings do not apply.
-            env.pop("COPILOT_GITHUB_TOKEN", None)
-            cth_models.headless_env(env)
-            cmd, via_psetup = cth_models.build_command(
-                free_id, args, scratch, env, stdin_path=prompt_file)
-            out_filter = cth_models.OutputFilter(wait_for_marker=via_psetup)
-            if via_psetup:
-                stdin_path = None
+        def run(route) -> str:
+            scratch = tempfile.mkdtemp(prefix="atpg_cop_")
+            try:
+                prompt_file = None
+                if len(prompt.encode("utf-8")) > ARG_PROMPT_LIMIT:
+                    prompt_file = os.path.join(scratch, "prompt.txt")
+                    with open(prompt_file, "w", encoding="utf-8") as fh:
+                        fh.write(prompt)
+                args = ([] if prompt_file else ["-p", prompt]) + [
+                    "-s", "--no-color", "--allow-all-tools",
+                    "--log-level", "error", "-C", scratch,
+                ]
+                if resume and session_id:
+                    args += ["--resume", session_id]
+                elif session_id:
+                    args += ["--session-id", session_id]
+                if (free_id is None and self.config.cli_model.strip()
+                        and not cth_models.is_newest_gemini(
+                            self.config.cli_model)):
+                    args += ["--model", self.config.cli_model.strip()]
+                if extra_args:
+                    args += list(extra_args)
+                if free_id is None:
+                    return self._call_cli_streaming(
+                        [exe] + args, dict(env), scratch, on_chunk,
+                        stdin_path=prompt_file)
+                # The wrapper picks its own COPILOT_HOME and authenticates
+                # with the Autobots token, so the GitHub settings do not
+                # apply.
+                call_env = cth_models.headless_env(dict(env))
+                call_env.pop("COPILOT_GITHUB_TOKEN", None)
+                cmd, via_psetup = cth_models.build_command(
+                    free_id, args, scratch, call_env, stdin_path=prompt_file,
+                    route=route)
+                if route is not None:
+                    cth_models.route_env(call_env, route)
+                return self._call_cli_streaming(
+                    cmd, call_env, scratch, on_chunk,
+                    out_filter=cth_models.OutputFilter(
+                        wait_for_marker=via_psetup,
+                        hold_errors=not via_psetup),
+                    stdin_path=None if via_psetup else prompt_file)
+            except BaseException:
+                shutil.rmtree(scratch, ignore_errors=True)
+                raise
 
         # Every CLI call goes through Popen so a Stop can terminate it; the
         # non-streaming path simply collects instead of forwarding chunks.
         self.cancel.raise_if_cancelled()
-        return self._call_cli_streaming(cmd, env, scratch, on_chunk,
-                                        out_filter=out_filter,
-                                        stdin_path=stdin_path)
+        if free_id is None:
+            return run(None)
+        return self._call_free(run, env)
+
+    def _call_free(self, run, env: dict) -> str:
+        """Run a free-model call on the fastest route that answers.
+
+        A route that fails for a reason of its own (not the login, the rate
+        limit or the proxy) is followed by the next one; it is remembered as
+        broken only when a later route did answer.
+        """
+        routes = cth_models.routes(env) or [None]
+        failed = []
+        for i, route in enumerate(routes):
+            try:
+                out = run(route)
+            except cth_models.FreeRouteError as exc:
+                if i + 1 == len(routes) or self.cancel.cancelled:
+                    raise
+                logger.warning("Free-model route '%s' failed (%s); trying "
+                               "the next one", route.kind, exc.reason)
+                failed.append((route, exc.reason))
+                continue
+            for bad, reason in failed:
+                if bad.direct:
+                    cth_models.mark_broken(bad.wrapper, reason)
+            return out
+        raise RuntimeError("No route to the free Cth.ai models.")
 
     def _call_cli_streaming(self, cmd: List[str], env: dict, scratch: str,
                             on_chunk=None, out_filter=None,
@@ -1992,6 +2028,7 @@ class DebugAgent:
         """
         parts: List[str] = []
         free = out_filter is not None
+        via_setup = free and not out_filter.started
         timeout = self.config.timeout + (cth_models.PSETUP_OVERHEAD_S
                                          if free else 0)
 
@@ -2001,26 +2038,46 @@ class DebugAgent:
                 if on_chunk is not None:
                     on_chunk(text)
 
+        # A file, not a pipe: a full stderr pipe would block the process
+        # while this thread is still reading its stdout.
+        err_path = os.path.join(scratch, "stderr.txt")
         try:
             stdin = (open(stdin_path, "rb") if stdin_path
                      else subprocess.DEVNULL)
             try:
-                proc = subprocess.Popen(
-                    cmd, env=env, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, stdin=stdin,
-                    text=True, bufsize=1, start_new_session=free)
+                with open(err_path, "wb") as err_file:
+                    proc = subprocess.Popen(
+                        cmd, env=env, stdout=subprocess.PIPE,
+                        stderr=err_file, stdin=stdin,
+                        text=True, bufsize=1, start_new_session=free)
             finally:
                 if stdin_path:
                     stdin.close()
         except FileNotFoundError as exc:
             shutil.rmtree(scratch, ignore_errors=True)
-            raise RuntimeError(f"Copilot CLI could not be executed: {exc}") from exc
+            what = "The Cth setup command" if via_setup else "Copilot CLI"
+            raise RuntimeError(f"{what} could not be executed: {exc}") from exc
         except OSError as exc:
             shutil.rmtree(scratch, ignore_errors=True)
-            raise RuntimeError(
-                f"Copilot CLI could not be started: {exc}") from exc
+            what = "The Cth setup command" if via_setup else "Copilot CLI"
+            raise RuntimeError(f"{what} could not be started: {exc}") from exc
         proc.atpg_group = free
         self.cancel.attach(proc)
+        stalled = threading.Event()
+        watchdog = None
+        if via_setup:
+            def _stop_stalled_setup() -> None:
+                if not out_filter.started and proc.poll() is None:
+                    stalled.set()
+                    try:
+                        _signal_proc(proc, True)
+                    except OSError:
+                        pass
+
+            watchdog = threading.Timer(cth_models.SETUP_START_TIMEOUT_S,
+                                       _stop_stalled_setup)
+            watchdog.daemon = True
+            watchdog.start()
         try:
             assert proc.stdout is not None
             for chunk in iter(lambda: proc.stdout.read(80), ""):
@@ -2034,13 +2091,28 @@ class DebugAgent:
                 _signal_proc(proc, True)
                 raise RuntimeError(
                     f"Copilot CLI timed out after {timeout}s") from exc
-            err = (proc.stderr.read() if proc.stderr else "") or ""
+            try:
+                with open(err_path, "r", encoding="utf-8",
+                          errors="replace") as fh:
+                    err = fh.read()
+            except OSError:
+                err = ""
         finally:
+            if watchdog is not None:
+                watchdog.cancel()
             self.cancel.attach(None)
             shutil.rmtree(scratch, ignore_errors=True)
 
         if self.cancel.cancelled:
             raise AgentCancelled("".join(parts).strip())
+        if stalled.is_set():
+            tail = "\n".join(s.strip() for s in (out_filter.preamble, err)
+                             if s.strip())[-800:]
+            raise cth_models.FreeRouteError(
+                "The Cth setup did not start the model call within "
+                f"{cth_models.SETUP_START_TIMEOUT_S // 60} minutes and was "
+                "stopped." + (f" Its last output:\n{tail}" if tail else ""),
+                reason="the Cth setup did not start the model call")
         rc = proc.returncode
         if free and out_filter.rc is not None:
             rc = out_filter.rc
@@ -2051,18 +2123,28 @@ class DebugAgent:
             if free:
                 # The wrapper reports on stdout, the Cth setup on stderr.
                 detail = "\n".join(s.strip() for s in (
-                    "".join(parts), out_filter.preamble, err) if s.strip())
+                    "".join(parts), out_filter.held, out_filter.preamble, err)
+                    if s.strip())
                 hint = cth_models.explain_error(detail)
                 if hint == cth_models.LOGIN_NEEDED:
                     raise cth_models.CthLoginRequired(hint)
                 if hint:
                     raise RuntimeError(hint)
-            raise RuntimeError(
-                f"Copilot CLI exited {rc}: {detail[-800:] if free else detail[:800]}")
+                problem = cth_models.version_problem() if via_setup else ""
+                raise cth_models.FreeRouteError(
+                    (problem + "\n\n" if problem else "")
+                    + f"Copilot CLI exited {rc}: {detail[-800:]}",
+                    reason=cth_models.failure_reason(detail))
+            raise RuntimeError(f"Copilot CLI exited {rc}: {detail[:800]}")
+        if free:
+            emit(out_filter.release())
         out = "".join(parts).strip()
         if not out:
+            # Not a route failure: free models now and then answer nothing.
             raise RuntimeError(
                 "Copilot CLI returned no output."
+                + (" The model sent an empty answer; ask again." if free
+                   else "")
                 + (f" stderr: {err.strip()[:400]}" if err.strip() else ""))
         return out
 
