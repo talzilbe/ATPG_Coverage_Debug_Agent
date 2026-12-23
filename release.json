@@ -1,6 +1,15 @@
 {
-  "version": "0.8.1",
+  "version": "0.8.2",
   "releases": [
+    {
+      "version": "0.8.2",
+      "date": "2026-12-23",
+      "notes": [
+        "A free Cth.ai model is never replaced by a paid one: if the free model list cannot be read when a request is sent, the request stops with a message instead of going to a GitHub Copilot model.",
+        "Free-model requests are sent without your GitHub token, so they cannot use Copilot premium requests.",
+        "The README and Help now say what the free models need the first time: nothing to install, only the one-time Cth.ai login."
+      ]
+    },
     {
       "version": "0.8.1",
       "date": "2026-12-23",

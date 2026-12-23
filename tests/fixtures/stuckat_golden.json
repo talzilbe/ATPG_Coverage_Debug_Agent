@@ -1511,6 +1511,8 @@
    ],
    "design": "demo_netlist",
    "fault_coverage": 28.8136,
+   "fault_model": "",
+   "fault_model_note": "",
    "hotspots": [
     {
      "count": 27,
@@ -1588,7 +1590,7 @@
    "8. Coverage-Loss Summary Table",
    "9. Conclusions &amp; Recommended Actions"
   ],
-  "html_sha": "824b3f1dc5bc93628c6c7e11c21d50b023ba1c8c0f78caaf74bc2befe50b69a8",
+  "html_sha": "60a8c25c4f827641b6914dd9af4101037707068e030d6b1c92837d4ab8441d4a",
   "markdown_headings": [
    "# ATPG Coverage-Loss Debug Report",
    "## Executive Summary",
@@ -2363,6 +2365,8 @@
    ],
    "design": "netlist",
    "fault_coverage": 33.3333,
+   "fault_model": "",
+   "fault_model_note": "",
    "hotspots": [
     {
      "count": 1,
@@ -2439,7 +2443,7 @@
    "8. Coverage-Loss Summary Table",
    "9. Conclusions &amp; Recommended Actions"
   ],
-  "html_sha": "bd93628a60186c0fd6e1659093715dfc760dda2a2b0020728995c61b3509d2d6",
+  "html_sha": "5ad704c4dabefe57dc05cb0239e156e2679923ab3e65cd724a200e43c0dcc937",
   "markdown_headings": [
    "# ATPG Coverage-Loss Debug Report",
    "## Executive Summary",

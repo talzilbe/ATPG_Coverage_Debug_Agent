@@ -328,8 +328,34 @@ Make sure the CLI is installed and the paths in the GUI are filled with the loca
 Once you are done - open the GUI and make sure it stays open even if i close the vs-code or chat session
 ```
 
-When the GUI is open, sign in once: see
+When the GUI is open, one first-time step is left. With the default free
+Cth.ai model it is the one-time Cth.ai login (see
+[Free Cth.ai models: nothing to install](#free-cthai-models-nothing-to-install));
+for a GitHub Copilot model it is
 [Signing in to GitHub Copilot](#signing-in-to-github-copilot).
+
+### Free Cth.ai models: nothing to install
+
+On a site where Cth.ai is installed, Agent Smith's default model is a free
+one, and it needs nothing installed by you. The app runs the site's own Cth.ai
+`copilot` command, which brings its own Python and its own Copilot CLI; where
+it is installed is site data in `profiles/cthai/free_models.json`. It is not
+the `copilot` this README installs under `tools/copilot-cli/`, and it cannot
+be downloaded.
+
+- **First time only:** on the **Agent Smith** tab click **Log in…** on the
+  readiness line and sign in with your Intel account (the steps are in
+  **Help → Agent Smith → Free Cth.ai models**). No GitHub account is involved.
+- **Cost:** free-model requests go to the Cth.ai service, never to GitHub
+  Copilot, and are sent without your GitHub token, so they use no Copilot
+  premium requests. If a free model cannot be reached, the request fails with
+  a message; a GitHub Copilot model is never used in its place.
+- **Not offered here?** The **Free · Cth.ai** group is shown only when your
+  account can read the site's Cth.ai model catalogue. Without it, use a GitHub
+  Copilot model (below) or the HTTP backend.
+
+The GitHub Copilot CLI and the GitHub sign-in described below are needed only
+for the models under **GitHub Copilot · premium requests**.
 
 ### Prerequisites
 
@@ -339,9 +365,10 @@ When the GUI is open, sign in once: see
 - **PySide6** (installed from `requirements.txt`) — required for the GUI.
 - Optional: **networkx** (faster connectivity graph) and **pandas**
   (CSV/table convenience). Both degrade gracefully if absent.
-- Optional, **only** for Agent Smith's *GitHub Copilot CLI* backend:
+- Optional, **only** for Agent Smith's *GitHub Copilot* models:
   **Node.js 18+ / npm** (or a prebuilt `copilot` binary). See
   [Installing the GitHub Copilot CLI](#installing-the-github-copilot-cli-for-agent-smith).
+  The free Cth.ai models need neither.
 - **Memory:** peak use is about ten times the uncompressed fault list plus
   netlist (measured: 0.9 M faults ≈ 3.4 GB, 4.1 M ≈ 12.8 GB, 6.1 M at-speed
   ≈ 16.5 GB). Use a machine with **32 GB or more** for real partitions; a
@@ -431,8 +458,11 @@ setsid nohup .venv/bin/python -m atpg_coverage_debug_agent < /dev/null > /tmp/ag
 - A CLI path saved by an earlier installation (in
   `~/.atpg_debug_agent/settings.json`) is kept only while that file still
   exists; otherwise the copy in this clone is used.
-- The last step left is the one-time sign-in:
-  [Signing in to GitHub Copilot](#signing-in-to-github-copilot).
+- The last step left is the one-time sign-in: the Cth.ai login for the free
+  models
+  ([Free Cth.ai models: nothing to install](#free-cthai-models-nothing-to-install)),
+  or [Signing in to GitHub Copilot](#signing-in-to-github-copilot) for the
+  GitHub Copilot models.
 
 ---
 
@@ -656,10 +686,13 @@ again**). Without the catalogue the default stays `auto`.
 
 1. Run an analysis first (see **Running the GUI**) so a report exists.
 2. Open the **Agent Smith** tab → set **Backend** to *GitHub Copilot CLI*.
-3. Set the **Copilot CLI** path to your `copilot` executable (use **Browse…**).
-   Optionally pick a **CLI model** (the default, *Newest free Gemini*, is
-   fine; the list is editable).
-4. Open the **Authentication** tab and sign in once (only for the CLI backend;
+3. Optionally pick a **CLI model** (the default, *Newest free Gemini*, is
+   fine; the list is editable). With a free Cth.ai model, click **Log in…** on
+   the readiness line the first time and skip to step 5. With a GitHub
+   Copilot model, check that **Copilot CLI** shows your `copilot` executable
+   (use **Browse…**).
+4. Open the **Authentication** tab and sign in once (GitHub Copilot models
+   only;
    the steps are in [Signing in to GitHub Copilot](#signing-in-to-github-copilot)):
    - paste a **fine-grained token** (with the *Copilot Requests* permission)
      into **Option A**. Classic `ghp_` tokens are not supported; **or**

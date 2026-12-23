@@ -1915,6 +1915,9 @@ class DebugAgent:
         free_id = cth_models.free_model_id(self.config.cli_model)
         exe = self.config.cli_path.strip()
         if free_id is None:
+            if cth_models.is_newest_gemini(self.config.cli_model):
+                # Never answer a free selection with a paid Copilot model.
+                raise cth_models.CthUnavailable(cth_models.NO_FREE_GEMINI)
             if not exe:
                 raise RuntimeError("No Copilot CLI path configured.")
             if not os.path.isfile(exe):
@@ -1954,9 +1957,7 @@ class DebugAgent:
                     args += ["--resume", session_id]
                 elif session_id:
                     args += ["--session-id", session_id]
-                if (free_id is None and self.config.cli_model.strip()
-                        and not cth_models.is_newest_gemini(
-                            self.config.cli_model)):
+                if free_id is None and self.config.cli_model.strip():
                     args += ["--model", self.config.cli_model.strip()]
                 if extra_args:
                     args += list(extra_args)
@@ -1965,10 +1966,11 @@ class DebugAgent:
                         [exe] + args, dict(env), scratch, on_chunk,
                         stdin_path=prompt_file)
                 # The wrapper picks its own COPILOT_HOME and authenticates
-                # with the Autobots token, so the GitHub settings do not
-                # apply.
+                # with the Autobots token; with no GitHub credentials a free
+                # call cannot be billed to a Copilot account.
                 call_env = cth_models.headless_env(dict(env))
-                call_env.pop("COPILOT_GITHUB_TOKEN", None)
+                for name in cth_models.GITHUB_TOKEN_ENV:
+                    call_env.pop(name, None)
                 cmd, via_psetup = cth_models.build_command(
                     free_id, args, scratch, call_env, stdin_path=prompt_file,
                     route=route)

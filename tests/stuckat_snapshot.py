@@ -39,8 +39,9 @@ CASES = {
 }
 
 _HEADING = re.compile(r"<h([1-3])[^>]*>(.*?)</h\1>", re.S)
+# The date alone too: the report cover prints it without a time.
 _TIME = re.compile(r"\b\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?\b|"
-                   r"\b[A-Z][a-z]+ \d{1,2}, \d{4} \d{2}:\d{2}\b")
+                   r"\b[A-Z][a-z]+ \d{1,2}, \d{4}( \d{2}:\d{2})?\b")
 
 
 def _clean(text: str) -> str:

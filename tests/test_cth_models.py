@@ -504,16 +504,34 @@ def test_agent_runs_the_newest_gemini(plain_shell, fake_psetup, catalog):
     assert args[:2] == ["--cth.model", "google/gemini-3.8-flash"]
 
 
-def test_newest_gemini_without_a_catalogue_never_reaches_copilot_model(
+def test_newest_gemini_without_a_catalogue_never_reaches_a_copilot_model(
         tmp_path, monkeypatch):
     monkeypatch.setenv(cth_models.CATALOG_ENV, str(tmp_path / "none.json"))
-    exe = _exe(tmp_path / "copilot",
-               f"#!{sys.executable}\nimport json, sys\n"
-               "print(json.dumps(sys.argv[1:]))\n")
+    ran = tmp_path / "ran"
+    exe = _exe(tmp_path / "copilot", f"#!/bin/sh\ntouch {ran}\necho paid\n")
     agent = DebugAgent(AgentConfig(backend="cli", cli_path=exe,
                                    cli_model=cth_models.NEWEST_GEMINI))
-    args = json.loads(agent._call_cli("S", "P"))
-    assert "--model" not in args and "--cth.model" not in args
+    with pytest.raises(cth_models.CthUnavailable, match="Nothing was sent"):
+        agent._call_cli("S", "P")
+    assert not ran.exists()
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_a_free_call_carries_no_github_credentials(
+        plain_shell, fake_psetup, tmp_path, monkeypatch, direct):
+    body = (f"#!{sys.executable}\nimport json, os\n# --cth.model\n"
+            "print(json.dumps(sorted(n for n in os.environ"
+            " if n.endswith('GITHUB_TOKEN') or n == 'GH_TOKEN')))\n")
+    if direct:
+        monkeypatch.setenv(cth_models.WRAPPER_ENV,
+                           _exe(tmp_path / "wrapper", body))
+    else:
+        _exe(plain_shell / "copilot", body.replace("# --cth.model\n", ""))
+    monkeypatch.setenv("GH_TOKEN", "a")
+    monkeypatch.setenv("GITHUB_TOKEN", "b")
+    out = _agent("cth.ai:qwen3.8-27b-bf16")._call_cli("S", "P")
+    assert json.loads(out) == []
+    assert os.environ["GH_TOKEN"] == "a"
 
 
 # -- prompts too long for the command line ---------------------------------------

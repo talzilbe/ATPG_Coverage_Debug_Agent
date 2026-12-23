@@ -145,5 +145,11 @@ A request tries, in order: a Cth.ai `copilot` on `PATH`, the one under
 `home_env`, the site's installed copy, then the setup. One that fails while a
 later one answers is not used again in that session.
 
+Nothing is installed by the user for any of these: the Cth.ai `copilot`
+command, its Python and the Copilot CLI it starts all belong to the site's
+Cth.ai installation. The user's only first-time step is the Cth.ai login
+(**Log in…** on Agent Smith's readiness line). Every route sends the request
+to the Cth.ai service with that login and without a GitHub token.
+
 When the setup command or the catalogue is missing on a host, the free group is
 not shown.

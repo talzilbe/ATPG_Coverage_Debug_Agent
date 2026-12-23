@@ -74,6 +74,14 @@ LOGIN_NEEDED = (
     "readiness line (or see Help > Agent Smith > Free Cth.ai models), or "
     "in a Cth.ai shell run:  autobots login --device-code")
 
+NO_FREE_GEMINI = (
+    "The free Cth.ai model list could not be read just now, so the newest "
+    "free Gemini could not be chosen. Nothing was sent, and no GitHub "
+    "Copilot model was used in its place. Try again, or pick another model.")
+
+#: Variables the Copilot CLI reads a GitHub token from.
+GITHUB_TOKEN_ENV = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+
 #: Lines the wrapper prints about itself when run outside a Cth shell.
 _WRAPPER_NOISE = ("Outside CTH environment",)
 

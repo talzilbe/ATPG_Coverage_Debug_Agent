@@ -770,7 +770,11 @@ Hover over a model for its context size and what it is best at
 (<i>Gemini 3.8 Flash</i> for everyday and agentic use, <i>Qwen</i> for long,
 token-heavy runs). They are limited to <b>50 calls per minute and 2000 per
 day</b>. Free models do <b>not</b> need the GitHub sign-in of Step&nbsp;2;
-they need the one-time login below instead.</p>
+they need the one-time login below instead. Their requests go to the Cth.ai
+service without your GitHub token, and when a free model cannot be reached
+the request fails with a message: a GitHub Copilot model is never used in its
+place. Nothing has to be installed for them; the app uses the Cth.ai
+<code>copilot</code> command already installed on the site.</p>
 <p><b>The default is the newest free Gemini.</b> The first entry of the Free
 group, <b>Newest free Gemini &mdash; now &hellip;</b>, is selected on a new
 installation (and once for settings that still had <code>auto</code>). It
@@ -1731,8 +1735,13 @@ setsid nohup .venv/bin/python -m atpg_coverage_debug_agent &lt; /dev/null &gt; /
 <p>Either way, the <b>Copilot CLI</b> and <b>CLI home</b> boxes on the Agent
 Smith tab are already filled in when the GUI opens: a <code>copilot</code>
 installed under <code>tools/copilot-cli/</code> of the copy you run is found
-by itself. What is left is the one-time sign-in &mdash; see <b>6. Agent
-Smith, Step&nbsp;2</b>.</p>
+by itself. What is left is one first-time sign-in. With the default free
+Cth.ai model it is the <b class="k">Log in&hellip;</b> button on the readiness
+line (see <b>6. Agent Smith, Free Cth.ai models</b>); those models need
+nothing installed, because the app runs the site's own Cth.ai
+<code>copilot</code> command, not the one under
+<code>tools/copilot-cli/</code>. With a GitHub Copilot model it is the GitHub
+sign-in &mdash; see <b>6. Agent Smith, Step&nbsp;2</b>.</p>
 
 <a name="updates"></a><h3>Updates &mdash; getting the newest version</h3>
 <p>The app checks GitHub for a newer version when it starts and every 30
